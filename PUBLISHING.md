@@ -4,14 +4,14 @@
 
 This ZIP contains the repository *contents*. It is not directly installable by HACS until you publish the files to a **public GitHub repository**. Your repository address is `https://github.com/psuslick/ha-water-treatment-monitor`. Its contents and release status must still be confirmed in GitHub.
 
-## One-time GitHub publication (browser only)
+## Update the existing GitHub repository (browser only)
 
 1. Download and extract the source ZIP on Windows.
 2. Open your existing repository: **https://github.com/psuslick/ha-water-treatment-monitor**. Confirm it is **Public**. The ZIP already contains its README and license. **Never upload private history, screenshots, credentials, or your personal setup note.**
 3. On the repository page choose **Add file → Upload files** and drag the *contents* of the extracted folder (the root files and folders, not the ZIP or containing directory) into the browser. Ensure these paths exist in the repository: `hacs.json`, `custom_components/water_treatment_monitor/manifest.json`, `.github/workflows/validate.yml` and `README.md`. Commit using GitHub's webpage.
 4. Verify `custom_components/water_treatment_monitor/manifest.json` has links to **https://github.com/psuslick/ha-water-treatment-monitor**, the issues page, and code owner `@psuslick`. These fields are already filled in this ZIP; **no manual metadata edits or scripts** are needed.
 5. Open **Actions → Validate integration**. Confirm the tests, HACS validation and hassfest have completed successfully. Fix any reported errors before releasing. A workflow appearing in the repo is not proof it has passed.
-6. Use **Releases → Draft a new release** in GitHub's website. Create tag `v2.0.0rc6` from the validated commit, title it `Water Treatment Monitor v2.0.0 RC6`, mark **pre-release**, and publish. The manifest version is `2.0.0rc6`; the `v` prefix on a GitHub release tag is intentional.
+6. Use **Releases → Draft a new release** in GitHub's website. Create tag `v2.0.0rc7` from the validated commit, title it `Water Treatment Monitor v2.0.0 RC7`, mark **pre-release**, and publish. The manifest version is `2.0.0rc7`; the `v` prefix on a GitHub release tag is intentional.
 7. Open [QUICK_START.md](QUICK_START.md) to install from **https://github.com/psuslick/ha-water-treatment-monitor** through HACS.
 
 All validation runs **on GitHub Actions**, not on your computer. The `tests/` directory and `.github/workflows/validate.yml` are developer checks and are never installed into Home Assistant by HACS.

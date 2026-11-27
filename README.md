@@ -1,6 +1,6 @@
 # Water Treatment Monitor
 
-**v2.0.0 RC6 — HACS repository candidate — observational only, not production-verified.**
+**v2.0.0 RC7 — recovery release candidate — observational only, not production-verified.**
 
 A local Home Assistant integration for tracking individual well-pump cycles, recording versions of softener and neutralizer regeneration schedules, comparing *expected* backwash windows with observed pump behavior, and logging pH samples.
 
@@ -61,8 +61,10 @@ water_treatment_dashboard.yaml
 
 All publishing and installation steps are graphical; **you do not run setup scripts or terminal commands**. The `tests/` directory is for GitHub-hosted automated validation only. This is a pre-release developer build. Standalone tests, compilation and packaging checks are useful but do **not** prove Home Assistant runtime compatibility or safe years-long retention. No change to any existing HA installation is implied by this repository.
 
-### Existing pH input-button helper (optional, RC6)
+### Existing pH input-button helper (optional, RC7)
 
 The Water Treatment card has its own independent timestamped pH entry form. A pre-existing Home Assistant input_button only records its press timestamp unless something listens for it. To enable it as an alternative entry path without an automation or YAML: select a button helper and numeric pH input together under **Water Treatment Monitor → Configure**. A button press records a **treated-water** pH sample with timestamp and audit entry. Configure no helpers to disable this path. Changing options reloads the integration; the database is preserved.
 
-Errors in the dashboard pH form display next to the pH form; successful saves show explicit confirmation even when the historical sample is outside the selected chart range.
+Errors in the dashboard pH form display next to the pH form; successful saves show explicit confirmation even when the historical sample is outside the selected chart range. The form leaves new pH readings **blank** until an actual measured value is entered; it never assumes a normal value.
+
+**RC7 recovery note:** The RC6 unload hook called `ConfigEntry.async_unload()` recursively and could leave the integration in `failed_unload` after saving pH options. RC7 removes the recursive call; Home Assistant runs `entry.async_on_unload` cleanup automatically after a successful platform unload. Because RC6 may already be wedged, **perform a full Home Assistant Core restart after installing RC7**. The existing options, pump binding, and SQLite archive are not recreated or deleted. Review `QUICK_START.md` for live checks.

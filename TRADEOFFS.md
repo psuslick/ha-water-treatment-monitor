@@ -1,8 +1,10 @@
-# RC6 tradeoffs and compatibility
+# RC7 tradeoffs and compatibility
 
-- **GUI-only:** HACS downloads the code after it is published to GitHub; configure existing pH button/value helpers through the integration's Options screen. No scripts, YAML, HA API writes, or manual Python installation are required.
-- **Optional legacy pH bridge:** The integration's own pH form is independent. The existing Home Assistant pH button does nothing unless both helper entities are explicitly linked in the Options screen. Once linked, each button press creates a *new* treated-water sample using the number helper's value at that moment. The initial 4.0 value may be a placeholder. This is a deliberate user-triggered record, not automatic measurement.
-- **Historical sample range:** The main analysis date range filters the pH history graph/table, not writes to the archive. RC6 explicitly confirms saves outside the selected range.
-- **Safety:** The integration is observational and does not operate any treatment equipment. SQLite database remains separate from code. No schema changes or automatic delete/migration in RC6.
-- **Threading:** RC6 marks dispatcher refresh listeners as Home Assistant callbacks; the HA event-loop scheduling path must still be verified after live update.
-- **Release:** The GitHub repository must be updated and the prerelease `v2.0.0rc6` must exist before HACS offers the new version. Uploading this ZIP in chat does not publish it or alter HA.
+- **No data migration:** SQLite `SCHEMA = 2` remains unchanged. HACS replaces code, not `/config/water_treatment_monitor.sqlite3`. Always create a checked off-device backup before upgrading.
+- **Core integration lifecycle:** The recursive `ConfigEntry.async_unload()` call was removed, leaving Home Assistant to invoke registered `async_on_unload` listeners. RC6's wedged `failed_unload` condition can persist until a full Core restart after the code is updated.
+- **Recorder anchor policy:** The first row of a query is considered an anchor only if its `last_changed` is at/before the query start; otherwise its reported state-change timestamp is a transition. This recovers first real ON edges without fabricating runs whose ON predated the history window. Recorder gaps remain epistemic limits and cannot be inferred away.
+- **pH truthfulness:** The blank default requires an actual sample rather than an assumed 7.0. Empty input is rejected before saving. The independent optional HA number/button helper still accepts whichever valid numeric value was entered there; the operator must not record its default 4.0 as a real measurement.
+- **History/display:** Chart analysis ranges filter visible historical samples but do not remove archived records. Late backdated samples need an analysis range covering their timestamp. A healthy archive sensor only verifies SQLite integrity, not completeness of every physical pump run.
+- **Unknown schedules:** Demand/unknown controller cadence never creates fictitious expected regeneration windows.
+- **Frontend resource:** The resource URL is stored in Home Assistant and is **not** modified by a code update; if it contains leading whitespace, correct it once under Settings → Dashboards → Resources.
+- **Publication:** Full source ZIP is delivered for manual GitHub upload. No direct repo edits, HA writes, user-run installation scripts, or cloud services are required by the integration.

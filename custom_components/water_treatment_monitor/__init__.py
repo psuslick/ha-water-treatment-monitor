@@ -20,6 +20,7 @@ from homeassistant.config_entries import ConfigEntry
 
 from .const import DOMAIN, DB_FILENAME, SIGNAL_UPDATE
 from .db import Archive
+from .analysis import recorder_edge_rows
 from . import websocket
 
 _LOGGER=logging.getLogger(__name__)
@@ -144,18 +145,7 @@ class Monitor:
                 entity_ids=[self.pump_entity],include_start_time_state=True,
                 significant_changes_only=True,minimal_response=False,
                 no_attributes=True))
-            rows=[]
-            previous=None
-            for index,record in enumerate(rows_map.get(self.pump_entity,[])):
-                state=record.state
-                when=record.last_changed.timestamp()
-                # Source state before the query start is a snapshot, never a transition.
-                anchor = (index==0)
-                if anchor and when<since.timestamp():when=since.timestamp()
-                if state==previous:
-                    continue
-                previous=state
-                rows.append((when,state,anchor))
+            rows=recorder_edge_rows(rows_map.get(self.pump_entity,[]), since.timestamp())
             async with self.write_lock:
                 result=await self.hass.async_add_executor_job(self.archive.import_recorder,rows,since.timestamp(),until.timestamp())
             result["history_state_rows"]=len(rows)
@@ -203,15 +193,23 @@ async def async_setup_entry(hass:HomeAssistant,entry:ConfigEntry)->bool:
     return True
 
 
-async def async_unload_entry(hass:HomeAssistant,entry:ConfigEntry)->bool:
-    if not await hass.config_entries.async_unload_platforms(entry,PLATFORMS):
+async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """Unload the sensor platform; HA itself runs async_on_unload callbacks.
+
+    Never call entry.async_unload() here: that method starts another config
+    entry unload and requires hass. Recursing from this callback left the
+    entry in FAILED_UNLOAD, preventing pH options from being applied.
+    """
+    if not await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
         return False
-    entry.async_unload()
-    manager=hass.data.get(DOMAIN,{}).get("manager")
-    if manager:
+
+    manager = hass.data.get(DOMAIN, {}).get("manager")
+    if manager is not None and manager.entry is entry:
         try:
-            await hass.async_add_executor_job(manager.archive.add_gap,time.time(),"Integration unloaded")
+            await hass.async_add_executor_job(
+                manager.archive.add_gap, time.time(), "Integration unloaded"
+            )
         except Exception:
             _LOGGER.exception("Unable to record integration unload gap")
-    hass.data[DOMAIN]["manager"]=None
+        hass.data[DOMAIN]["manager"] = None
     return True

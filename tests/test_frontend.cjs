@@ -98,3 +98,21 @@ console.log('Frontend smoke test passed: all five views, controls, pH rendering,
   assert.match(p.shadowRoot.innerHTML,/pH 7\.26/);
   console.log('Frontend RC6 pH regression passed: correct form errors, persistent save confirmation, out-of-range notice');
 })().catch(e=>{console.error(e);process.exitCode=1});
+
+// RC7: pH samples must never be populated from an invented default of 7.0
+// or an empty input coerced to a real pH 0.0 measurement.
+(async()=>{
+  const p=new cls();p.setConfig({});p.attachShadow();p.tab='entries';p.range=1;
+  p.data={...c.data,tests:[],manual:[]};p._hass=c._hass;p._formDirty=false;p.busy=false;
+  p.render();
+  assert.match(p.shadowRoot.innerHTML,/name="ph" id="ph" type="number" value=""/);
+  let message='';p._showFormError=(s)=>{message=s};
+  p.mutate=async()=>{throw Error('Empty pH must not be committed')};
+  // Use an iterable FormData stand-in; native browser validation is also enabled.
+  context.FormData=class extends Array {constructor(){super(
+    ['sampled','2026-11-26T10:00'],['location','treated'],['ph',''],['notes','']
+  )}};
+  await p.submit({target:{closest:()=>({dataset:{form:'ph_tests'}})},preventDefault(){}});
+  assert.match(message,/actual measured pH/);
+  console.log('Frontend RC7 regression passed: no invented pH default; empty pH rejected');
+})().catch(e=>{console.error(e);process.exitCode=1});

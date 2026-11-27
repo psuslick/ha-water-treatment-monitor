@@ -191,3 +191,33 @@ def test_ph_sample_is_durable_audited_and_not_limited_by_chart_range():
         assert archive.count()["ph_tests"] == 1
         audits=archive.list_records("audit_log")
         assert any(row["table_name"]=="ph_tests" and row["actor"]=="home_assistant:ph_button" for row in audits)
+
+
+def test_recorder_real_first_transition_is_not_mislabeled_as_snapshot():
+    """A query without a prior start state must not drop its first valid ON."""
+    from types import SimpleNamespace
+    def record(moment: float, state: str):
+        return SimpleNamespace(state=state, last_changed=datetime.fromtimestamp(moment, TZ))
+    since=ts('2026-11-26T09:00:00-05:00')
+    start=since+600
+    rows=analysis.recorder_edge_rows([record(start,'on'),record(start+123,'off')],since)
+    assert rows==[(start,'on',False),(start+123,'off',False)]
+    with TemporaryDirectory() as temp:
+        a=dbmod.Archive(f'{temp}/monitor.sqlite3');a.initialize()
+        a.import_recorder(rows,since,since+3600)
+        assert a.count()['pump_runs']==1
+        assert a.run_metrics({'day':(since,since+3600)})['day']['mean_seconds']==123
+
+
+def test_recorder_initial_snapshot_does_not_fabricate_complete_run():
+    """An ON state already active before a history window is not a new ON."""
+    from types import SimpleNamespace
+    def record(moment: float, state: str):
+        return SimpleNamespace(state=state, last_changed=datetime.fromtimestamp(moment, TZ))
+    since=ts('2026-11-26T09:00:00-05:00')
+    rows=analysis.recorder_edge_rows([record(since-400,'on'),record(since+100,'off')],since)
+    assert rows==[(since,'on',True),(since+100,'off',False)]
+    with TemporaryDirectory() as temp:
+        a=dbmod.Archive(f'{temp}/monitor.sqlite3');a.initialize()
+        a.import_recorder(rows,since,since+3600)
+        assert a.count()['pump_runs']==0

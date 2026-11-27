@@ -1,4 +1,4 @@
-/* Water Treatment Monitor 2.0.0 RC6 — independent local dashboard component.
+/* Water Treatment Monitor 2.0.0 RC7 — independent local dashboard component.
    No CDN; data via authenticated HA WebSocket; never controls any equipment. */
 const WTM_NS='http://www.w3.org/2000/svg';
 const WTM_COLORS={ordinary:'#38a3ba',expected:'#798ced',manual:'#ce9a66',excluded:'#777e8d',mixed:'#a27ed3',pump:'#e26e72',softener:'#798ced',neutralizer:'#39a77e'};
@@ -133,7 +133,7 @@ button{border:1px solid var(--wtm-line);border-radius:8px;background:var(--secon
     <section class="panel"><h3>Schedule history</h3>${this.recordTable('schedules')}</section><div class="notice">Never assume a demand-controlled softener ran on a specific date just because its controller has a preferred clock time. Use a manual-event entry for observed/reported runs.</div>`}
   entries(){const editM=this.edit?.table==='manual_runs'?this.edit.record:null;const editP=this.edit?.table==='ph_tests'?this.edit.record:null;
     const formM=this.fields([['equipment','Equipment','select',editM?.equipment||'softener',[['softener','Softener'],['neutralizer','Neutralizer']]],['started','Reported start','datetime-local',localInput(editM?.started)],['duration_min','Reported duration (min)','number',editM?.duration_min||60],['notes','Notes / evidence','textarea',editM?.notes||'']]);
-    const formP=this.fields([['sampled','Sample date/time','datetime-local',localInput(editP?.sampled)],['location','Location','select',editP?.location||'treated',[['treated','Final treated'],['raw','Raw well']]],['ph','pH measurement','number',editP?.ph??7],['notes','Meter, calibration, notes','textarea',editP?.notes||'']]);
+    const formP=this.fields([['sampled','Sample date/time','datetime-local',localInput(editP?.sampled)],['location','Location','select',editP?.location||'treated',[['treated','Final treated'],['raw','Raw well']]],['ph','pH measurement','number',editP?.ph??''],['notes','Meter, calibration, notes','textarea',editP?.notes||'']]);
     return `${this.timeZoneNotice()}<div class="split"><section class="panel"><h3>${editM?'Correct manual backwash':'Record one-off manual backwash'}</h3><p class="hint">Reported event, not a valve state measurement.</p><form data-form="manual_runs" class="form-grid" style="grid-template-columns:repeat(2,minmax(0,1fr))">${formM}<div class="actions" style="grid-column:1/-1"><button type="submit" class="primary">${editM?'Update':'Add manual run'}</button>${editM?'<button type="button" data-action="cancel-edit">Cancel edit</button>':''}</div></form></section>
       <section class="panel"><h3>${editP?'Correct pH sample':'Record pH sample'}</h3><p class="hint">Date-specific samples. Multiple samples on a day are supported; editing changes only the selected record.</p><form data-form="ph_tests" class="form-grid" style="grid-template-columns:repeat(2,minmax(0,1fr))">${formP}<div class="actions" style="grid-column:1/-1"><button type="submit" class="primary">${editP?'Update':'Record pH'}</button>${editP?'<button type="button" data-action="cancel-edit">Cancel edit</button>':''}</div></form></section></div>
       <section class="panel"><h3>pH trend</h3>${this.phChart()}</section><section class="panel"><h3>Manual backwash records</h3>${this.recordTable('manual_runs')}</section><section class="panel"><h3>pH sample history</h3>${this.recordTable('ph_tests')}</section>`}
@@ -192,9 +192,12 @@ button{border:1px solid var(--wtm-line);border-radius:8px;background:var(--secon
     if(table==='schedules'){vals.start_time=vals.start_time.slice(0,5);vals.duration_min=Number(vals.duration_min);vals.stage_min=Number(vals.stage_min);vals.interval_days=Number(vals.interval_days)}
     if(table==='manual_runs')vals.duration_min=Number(vals.duration_min);
     if(table==='ph_tests'){
-      vals.ph=Number(vals.ph);
+      // Never turn an empty field into pH 0 (Number('') === 0).
+      // No unmeasured default value should silently become a historical sample.
+      const entered=String(vals.ph??'').trim();
+      vals.ph=entered===''?NaN:Number(entered);
       if(!Number.isFinite(vals.ph) || vals.ph<0 || vals.ph>14){
-        this._showFormError('Enter a valid measured pH value from 0 through 14.',table);return;
+        this._showFormError('Enter an actual measured pH value from 0 through 14.',table);return;
       }
     }
     const edit=this.edit?.table===table?this.edit.record:null;

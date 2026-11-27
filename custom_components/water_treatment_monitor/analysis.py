@@ -253,6 +253,28 @@ def analyze(runs: list[dict], schedules: list[dict], manual: list[dict], start: 
             "treatment_baseline":baseline,"window_count":len(observed),
             "window_with_overlap":sum(w["runs_overlapping_window"]>0 for w in observed)}
 
+def recorder_edge_rows(states: list, query_start: float) -> list[tuple[float, str, bool]]:
+    """Turn Recorder states into transitions, conservatively marking start snapshots.
+
+    An initial state whose last_changed predates/equals the query boundary
+    cannot prove an ON transition and must stay an anchor. If Recorder returns
+    no start snapshot, the first actual state change after the boundary is a
+    real edge, not an anchor merely because it is first in the list.
+    """
+    rows = []
+    previous = None
+    for index, record in enumerate(states):
+        state = record.state
+        changed_at = record.last_changed.timestamp()
+        anchor = index == 0 and changed_at <= query_start
+        when = max(changed_at, query_start) if anchor else changed_at
+        if state == previous:
+            continue
+        previous = state
+        rows.append((when, state, anchor))
+    return rows
+
+
 def periods_now(now: datetime, tz_name: str) -> dict[str,tuple[float,float]]:
     zone=ZoneInfo(tz_name)
     local=now.astimezone(zone)
