@@ -9,7 +9,7 @@ TZ=ZoneInfo('America/New_York')
 
 def ts(iso):return dbmod.timestamp(iso)
 
-def test_user_configured_import_boundary_filters_commissioning_without_deleting_recorder():
+def test_import_boundary_marks_commissioning_testing_without_losing_recorder():
     """Synthetic 45-pair sequence: 13 earlier tests and 32 valid later runs."""
     with TemporaryDirectory() as t:
         a=dbmod.Archive(f'{t}/wtm.db');a.initialize()
@@ -31,23 +31,25 @@ def test_user_configured_import_boundary_filters_commissioning_without_deleting_
             records.extend([(when,'on',False),(when+secs,'off',False)])
         start=early-3600;end=floor+33*1000
         result=a.import_recorder(records,start,end)
-        assert result['rows_skipped_before_floor']==26
-        assert a.count()['pump_runs']==32
-        assert a.count()['pump_edges']==64
+        assert result['rows_skipped_before_floor']==0
+        assert result['rows_classified_testing']==26
+        assert a.count()['pump_runs']==45
+        assert a.count()['pump_edges']==90
         assert a.count()['quality_ranges']==0
         assert a.run_metrics({'test':(start,end)})['test']['count']==32
         assert a.run_metrics({'test':(start,end)})['test']['mean_seconds']==128.5
-        assert a.all_runs(start,end)[0]['started']==floor
-        assert result['coverage_from']==floor
+        assert a.all_runs(start,end)[0]['started']==early
+        assert a.all_runs(start,end)[0]['quality']=='testing'
+        assert result['coverage_from']==early
         assert not a.add_live_edge(early,'on',reliable_start=True)['edge_inserted']
         result2=a.import_recorder(records,start,end)
         assert result2['new_edges']==0
-        assert result2['rows_skipped_before_floor']==26
-        assert a.count()['pump_runs']==32
+        assert result2['rows_skipped_before_floor']==0
+        assert a.count()['pump_runs']==45
         later=floor+35*1000
         a.add_live_edge(later,'on',reliable_start=True)
         a.add_live_edge(later+1400,'off')
-        assert a.count()['pump_runs']==33
+        assert a.count()['pump_runs']==46
 
 
 def test_import_floor_is_source_specific_and_existing_data_is_never_silently_deleted():
@@ -123,7 +125,7 @@ def test_gap_exclusion_and_quality_not_attributed():
     assert analysis.coverage_for_periods({'part':(start,end)},start-100,[],True,exclusions)['part']['status']=='interrupted'
 
 
-def test_migrate_schema_1_to_2():
+def test_migrate_schema_1_to_3():
     import sqlite3
     with TemporaryDirectory() as t:
         path=f'{t}/old.db'
@@ -134,7 +136,7 @@ def test_migrate_schema_1_to_2():
         a=dbmod.Archive(path);a.initialize()
         assert a.metadata()['existing']=='preserved'
         assert a.count()['quality_ranges']==0
-        with a.connect() as c:assert c.execute('PRAGMA user_version').fetchone()[0]==2
+        with a.connect() as c:assert c.execute('PRAGMA user_version').fetchone()[0]==3
 
 
 def test_archive_refuses_source_change():

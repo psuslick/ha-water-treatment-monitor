@@ -116,3 +116,32 @@ console.log('Frontend smoke test passed: all five views, controls, pH rendering,
   assert.match(message,/actual measured pH/);
   console.log('Frontend RC7 regression passed: no invented pH default; empty pH rejected');
 })().catch(e=>{console.error(e);process.exitCode=1});
+
+// RC8: standard History is read-only, Admin adds the leftmost Actions header,
+// server paginates records and editing never modifies sensor timestamps.
+(()=>{
+  const h=new cls();h.setConfig({});h.attachShadow();
+  h._hass={states:{'binary_sensor.pump':{state:'off'}},user:{is_admin:false}};
+  h.data={...c.data,ph_reminder_days:30,latest_ph:null,capacity:[],gaps_for_history:[]};
+  h.histSort='start';h.histDesc=true;h.histOffset=0;h.histType='';h.histClass='';h.histSearch='';
+  h.historyData={total:1,offset:0,limit:50,rows:[{source_table:'pump_runs',record_id:'1700000000.000000:1700000110.000000',record_type:'Pump Run',classification:'Testing',equipment:'Well Pump',started_at:1700000000,ended_at:1700000110,seconds:110,confidence:'Measured',value:null,notes:'Commissioning',manual_classification:'testing',quality:'testing'}]};
+  h.tab='history';h.render();
+  assert.match(h.shadowRoot.innerHTML,/Record Type/);
+  assert.match(h.shadowRoot.innerHTML,/Classification/);
+  assert.match(h.shadowRoot.innerHTML,/Total Duration/);
+  assert.match(h.shadowRoot.innerHTML,/Confidence Level/);
+  assert.match(h.shadowRoot.innerHTML,/Apply filters/);
+  assert.doesNotMatch(h.shadowRoot.innerHTML,/data-action="edit-row"/);
+  assert.doesNotMatch(h.shadowRoot.innerHTML,/data-tab="admin"/);
+  h._hass.user.is_admin=true;h.tab='admin';h.render();
+  assert.match(h.shadowRoot.innerHTML,/data-action="edit-row"/);
+  assert.match(h.shadowRoot.innerHTML,/<th>Action<\/th>/);
+  assert.match(h.shadowRoot.innerHTML,/data-hist-sort="duration"/);
+  h.rowEdit={key:'pump_runs|1700000000.000000:1700000110.000000',record:h.historyData.rows[0]};
+  h.render();
+  assert.match(h.shadowRoot.innerHTML,/data-action="save-row"/);
+  assert.match(h.shadowRoot.innerHTML,/data-action="cancel-row"/);
+  assert.match(h.shadowRoot.innerHTML,/name="classification"/);
+  assert.doesNotMatch(h.inlineFields(h.historyData.rows[0]),/name="started"/);
+  console.log('Frontend RC8 regression passed: read-only History, admin-only inline editor, filters, sort, immutable source fields');
+})();

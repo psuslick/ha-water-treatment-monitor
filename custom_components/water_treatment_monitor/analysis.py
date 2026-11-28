@@ -52,7 +52,7 @@ def window_for_schedule(local_day: date, version: dict, zone: ZoneInfo) -> dict 
             "version_id":version["id"],"date":local_day.isoformat(),"unresolved":False,"source":"expected"}
 
 
-def schedule_windows(schedules: list[dict], start: float, end: float, tz_name: str, limit_days: int = 366*6) -> list[dict]:
+def schedule_windows(schedules: list[dict], start: float, end: float, tz_name: str, limit_days: int = 366*30) -> list[dict]:
     """Latest effective revision governs each candidate; older rules never bleed through."""
     if end <= start:
         return []
@@ -169,13 +169,13 @@ def analyze(runs: list[dict], schedules: list[dict], manual: list[dict], start: 
     excluded_count=0
     zone=ZoneInfo(tz_name)
     for r in active_runs:
-        is_excluded=r.get("quality")=="excluded"
+        is_excluded=r.get("quality", "usable") in ("excluded","testing")
         s,e=max(r["started"],start),min(r["stopped"],end)
         overlapping_expected=_overlaps(valid,win_starts,r["started"],r["stopped"],"start")
         overlapping_manual=_overlaps(manuals,man_starts,r["started"],r["stopped"],"started")
         if is_excluded:
             segments=[(s,e,"excluded")]
-            kind="excluded"
+            kind="testing" if r.get("quality")=="testing" else "excluded"
         else:
             segments=_segments(s,e,overlapping_expected,overlapping_manual)
             # Baselines need entirely ordinary runs; partial treatment overlap is not ordinary.

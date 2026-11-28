@@ -63,6 +63,9 @@ class WaterTreatmentMonitorOptionsFlow(OptionsFlowWithReload):
                 return self.async_create_entry(data={
                     "ph_button": button or "",
                     "ph_value": number or "",
+                    "snapshot_warn_gb": int(user_input.get("snapshot_warn_gb",10)),
+                    "free_warn_gb": int(user_input.get("free_warn_gb",5)),
+                    "ph_reminder_days": int(user_input.get("ph_reminder_days",30)),
                 })
         current = self.config_entry.options
         fields = {}
@@ -70,4 +73,7 @@ class WaterTreatmentMonitorOptionsFlow(OptionsFlowWithReload):
         value_field = vol.Optional("ph_value", **({"default": current["ph_value"]} if current.get("ph_value") else {}))
         fields[button_field] = selector.EntitySelector(selector.EntitySelectorConfig(domain="input_button"))
         fields[value_field] = selector.EntitySelector(selector.EntitySelectorConfig(domain="input_number"))
+        fields[vol.Optional("snapshot_warn_gb",default=current.get("snapshot_warn_gb",10))]=vol.All(vol.Coerce(int),vol.Range(min=1,max=10000))
+        fields[vol.Optional("free_warn_gb",default=current.get("free_warn_gb",5))]=vol.All(vol.Coerce(int),vol.Range(min=1,max=10000))
+        fields[vol.Optional("ph_reminder_days",default=current.get("ph_reminder_days",30))]=vol.All(vol.Coerce(int),vol.Range(min=0,max=366))
         return self.async_show_form(step_id="init", data_schema=vol.Schema(fields), errors=errors)

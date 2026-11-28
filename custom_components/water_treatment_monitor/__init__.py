@@ -10,6 +10,7 @@ from functools import partial
 from pathlib import Path
 
 from homeassistant.components.http import StaticPathConfig
+from homeassistant.components import persistent_notification
 from homeassistant.components.recorder import get_instance, history
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.const import EVENT_STATE_CHANGED
@@ -40,6 +41,7 @@ class Monitor:
         self.backfill_state="not_started"
         self.last_backfill=None
         self.health_data={}
+        self.snapshot_status={}
 
     async def initialize(self):
         await self.hass.async_add_executor_job(self.archive.initialize)
@@ -113,7 +115,7 @@ class Monitor:
             self.last_error="Pump event write failed. Check HA logs and archive health."
 
     async def maybe_weekly_snapshot(self):
-        """Crash-consistent weekly local rollback points (last 12); not off-device backup."""
+        """Automatic crash-consistent weekly snapshots; NEVER prune any backups."""
         try:
             async with self.write_lock:
                 meta=await self.hass.async_add_executor_job(self.archive.metadata)
@@ -123,17 +125,52 @@ class Monitor:
                 name="auto-"+datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")+".sqlite3"
                 await self.hass.async_add_executor_job(self.archive.snapshot,str(folder/name))
                 await self.hass.async_add_executor_job(self.archive.set_meta,"last_auto_snapshot_at",str(time.time()))
-                # Only auto-* snapshots are managed. Manual snapshots are never removed.
-                def prune():
-                    for old in sorted(folder.glob("auto-*.sqlite3"))[:-12]:old.unlink()
-                await self.hass.async_add_executor_job(prune)
+                if self.last_error and "snapshot" in self.last_error.lower():self.last_error=None
+                # No automatic pruning: user requires indefinite snapshot retention.
         except Exception:
             _LOGGER.exception("Failed to create weekly Water Treatment archive snapshot")
             self.last_error="Automatic local archive snapshot failed; check HA logs"
+        finally:
+            await self.update_snapshot_health()
 
-    async def backfill(self,days:int=10) -> dict:
-        if not 1<=days<=31:
-            raise ValueError("Backfill lookback must be 1–31 days; Recorder may retain less")
+    async def update_snapshot_health(self):
+        """Daily disk/snapshot diagnostics; persistent alerts use stable IDs."""
+        try:
+            folder=self.hass.config.path("water_treatment_snapshots")
+            status=await self.hass.async_add_executor_job(self.archive.snapshot_storage,folder)
+            status["last_error"]=self.last_error if self.last_error and "snapshot" in self.last_error.lower() else None
+            status["max_snapshots_gb"]=float(self.entry.options.get("snapshot_warn_gb",10))
+            status["min_free_gb"]=float(self.entry.options.get("free_warn_gb",5))
+            status["over_limit"]=status["bytes"]>status["max_snapshots_gb"]*1024**3
+            status["low_space"]=status["free_bytes"]<status["min_free_gb"]*1024**3
+            status["overdue"]=not status["newest_at"] or time.time()-status["newest_at"]>8*86400
+            self.snapshot_status=status
+            warnings=[]
+            if status["over_limit"]:warnings.append(f'Snapshots use {status["bytes"]/1024**3:.2f} GB; warning threshold {status["max_snapshots_gb"]} GB.')
+            if status["low_space"]:warnings.append(f'Only {status["free_bytes"]/1024**3:.2f} GB free; warning threshold {status["min_free_gb"]} GB.')
+            if status["overdue"]:warnings.append('No successful SQLite snapshot found in the last eight days.')
+            if status["last_error"]:warnings.append(status["last_error"])
+            # Alert on changes only, even across Home Assistant restarts. The
+            # stable ID prevents duplicates; acknowledgment is not overridden
+            # by the next daily check of an unchanged condition.
+            signature="|".join([key for key in ("over_limit","low_space","overdue","last_error") if status.get(key)])
+            meta=await self.hass.async_add_executor_job(self.archive.metadata)
+            if signature!=meta.get("backup_alert_state",""):
+                if warnings:
+                    persistent_notification.async_create(self.hass,"\n".join(warnings),
+                        title="Water Treatment Monitor — backup attention",notification_id="wtm_backup_health")
+                else:
+                    persistent_notification.async_dismiss(self.hass,"wtm_backup_health")
+                await self.hass.async_add_executor_job(self.archive.set_meta,"backup_alert_state",signature)
+            async_dispatcher_send(self.hass,SIGNAL_UPDATE)
+        except Exception:
+            _LOGGER.exception("Unable to inspect Water Treatment snapshot storage")
+            self.snapshot_status={"last_error":"Unable to inspect backup storage"}
+
+
+    async def backfill(self,days:int=10950) -> dict:
+        if not 1<=days<=10950:
+            raise ValueError("Backfill lookback must be 1–10950 days; Recorder may retain less")
         self.backfill_state="running"
         until=dt_util.utcnow()
         since=until-timedelta(days=days)

@@ -19,7 +19,7 @@ from .const import DOMAIN, SIGNAL_UPDATE
 from .db import timestamp
 
 _LOGGER=logging.getLogger(__name__)
-TYPES=("schedules","manual_runs","ph_tests","quality_ranges")
+TYPES=("schedules","manual_runs","ph_tests","quality_ranges","capacity_readings")
 
 
 def manager(hass):
@@ -72,6 +72,10 @@ def _validate(table:str,values:dict) -> dict:
         x["reason"]=str(values["reason"])
         if x["effect"] not in ("exclude","review") or x["reason"] not in ("commissioning","unverified","maintenance","other"):
             raise ValueError("Invalid quality annotation")
+    elif table=="capacity_readings":
+        x["observed"]=timestamp(values["observed"])
+        x["percent"]=round(float(values["percent"]),2)
+        if not 0<=x["percent"]<=100:raise ValueError("Capacity must be 0–100%")
     elif table=="ph_tests":
         x["sampled"]=timestamp(values["sampled"])
         x["location"]=str(values["location"]).lower()
@@ -79,7 +83,7 @@ def _validate(table:str,values:dict) -> dict:
         x["ph"]=round(float(values["ph"]),2)
         if not 0<=x["ph"]<=14:raise ValueError("pH must be 0 to 14")
     else:raise ValueError("Unknown record type")
-    for key in ("duration_min", "stage_min", "ph"):
+    for key in ("duration_min", "stage_min", "ph", "percent"):
         if key in x and not math.isfinite(x[key]):
             raise ValueError(f"{key} must be a finite number")
     x["notes"]=str(values.get("notes", ""))[:400]
@@ -95,8 +99,8 @@ async def ws_get(hass,connection,msg):
         now=dt_util.utcnow()
         start=float(msg.get("start",(now-timedelta(days=7)).timestamp()))
         end=float(msg.get("end",now.timestamp()+1))
-        if start>=end or end-start>366*6*86400 or end>now.timestamp()+86400*366:
-            raise ValueError("Invalid range; maximum six years")
+        if start>=end or end-start>365.25*30*86400 or end>now.timestamp()+86400*366:
+            raise ValueError("Invalid range; maximum thirty years")
         current=m.hass.states.get(m.pump_entity)
         state=current.state if current else "unavailable"
         periods=periods_now(now,hass.config.time_zone)
@@ -107,9 +111,13 @@ async def ws_get(hass,connection,msg):
             ("quality_ranges",m.archive.list_records,("quality_ranges",None,None,5000)),
             ("manual",m.archive.list_records,("manual_runs",start-86400,end,10000)),
             ("tests",m.archive.list_records,("ph_tests",start,end,10000)),
+            ("capacity",m.archive.list_records,("capacity_readings",start,end,10000)),
+            ("gaps_for_history",m.archive.list_records,("gaps",start,end,10000)),
+            ("unpaired",m.archive.unpaired_on_markers,(start,end)),
             ("metrics",m.archive.run_metrics,(periods,)),
             ("metadata",m.archive.metadata,()),
             ("counts",m.archive.count,()),
+            ("latest_ph",m.archive.latest_ph,()),
             ("health",m.archive.integrity,()),
             ("gaps",m.archive.list_records,("gaps",min(start,*[a for a,b in periods.values()]),None,20000)),
         ]
@@ -126,7 +134,8 @@ async def ws_get(hass,connection,msg):
             "source_entity":m.pump_entity,"pump_state":state,"pump_last_changed":current.last_changed.timestamp() if current else None,
             "timezone":hass.config.time_zone,"now":now.timestamp(),"selected":{"start":start,"end":end},
             "analysis":analysis,"period_metrics":vals["metrics"],"coverage":coverage,
-            "schedules":list(reversed(vals["schedules"])),
+            "latest_ph":vals["latest_ph"],"ph_reminder_days":int(m.entry.options.get("ph_reminder_days",30)),
+            "schedules":list(reversed(vals["schedules"])),"capacity":list(reversed(vals["capacity"])),"gaps_for_history":list(reversed(vals["gaps_for_history"])),"unpaired":list(reversed(vals["unpaired"])),
             "quality_ranges":list(reversed(vals["quality_ranges"])),"manual":list(reversed(vals["manual"])),"tests":list(reversed(vals["tests"])),
             "archive":{"counts":vals["counts"],"health":vals["health"],"coverage_from":first,
                 "import_floor":float(vals["metadata"]["import_floor"]) if "import_floor" in vals["metadata"] else None,
@@ -137,9 +146,30 @@ async def ws_get(hass,connection,msg):
         connection.send_error(msg["id"],"wtm_failed",str(exc))
 
 
+@websocket_api.websocket_command({vol.Required("type"):"water_treatment_monitor/history",
+    vol.Required("start"):vol.Coerce(float),vol.Required("end"):vol.Coerce(float),
+    vol.Optional("offset",default=0):vol.All(vol.Coerce(int),vol.Range(min=0,max=2000000)),
+    vol.Optional("limit",default=50):vol.All(vol.Coerce(int),vol.Range(min=1,max=100)),
+    vol.Optional("sort",default="start"):vol.In(("start","end","duration","type","classification","confidence","notes","value")),
+    vol.Optional("descending",default=True):bool,
+    vol.Optional("record_type",default=""):str,
+    vol.Optional("classification",default=""):str,
+    vol.Optional("search",default=""):str})
+@websocket_api.async_response
+async def ws_history(hass,connection,msg):
+    try:
+        m=manager(hass)
+        result=await hass.async_add_executor_job(m.archive.history_page,
+            msg["start"],msg["end"],msg["offset"],msg["limit"],
+            msg["sort"],msg["descending"],msg["record_type"],msg["classification"],msg["search"])
+        connection.send_result(msg["id"],result)
+    except Exception as exc:
+        connection.send_error(msg["id"],"wtm_history_failed",str(exc))
+
 @websocket_api.websocket_command({vol.Required("type"):"water_treatment_monitor/mutate",
     vol.Required("table"):vol.In(TYPES),vol.Required("operation"):vol.In(("create","update","delete")),
-    vol.Optional("record_id"):vol.Coerce(int),vol.Optional("values",default={}):dict})
+    vol.Optional("record_id"):vol.Coerce(int),vol.Optional("values",default={}):dict,
+    vol.Optional("request_id"):vol.All(str,vol.Length(min=1,max=96))})
 @websocket_api.require_admin
 @websocket_api.async_response
 async def ws_mutate(hass,connection,msg):
@@ -148,15 +178,32 @@ async def ws_mutate(hass,connection,msg):
         values=_validate(table,msg["values"]) if operation!="delete" else {}
         if "updated" in msg["values"]:values["updated"]=msg["values"]["updated"]
         async with m.write_lock:
-            response=await hass.async_add_executor_job(m.archive.mutate_record,table,operation,values,msg.get("record_id"),connection.user.id)
+            response=await hass.async_add_executor_job(m.archive.mutate_record,table,operation,values,msg.get("record_id"),connection.user.id,msg.get("request_id"))
         async_dispatcher_send(hass,SIGNAL_UPDATE)
         connection.send_result(msg["id"],response)
     except Exception as exc:
         connection.send_error(msg["id"],"wtm_invalid",str(exc))
 
 
+@websocket_api.websocket_command({vol.Required("type"):"water_treatment_monitor/label_run",
+    vol.Required("started"):vol.Coerce(float),vol.Required("stopped"):vol.Coerce(float),
+    vol.Required("classification"):vol.In(("normal","testing","excluded","review")),
+    vol.Optional("notes",default=""):str})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_label_run(hass,connection,msg):
+    try:
+        m=manager(hass)
+        async with m.write_lock:
+            result=await hass.async_add_executor_job(m.archive.label_run,
+                msg["started"],msg["stopped"],msg["classification"],msg["notes"],connection.user.id)
+        async_dispatcher_send(hass,SIGNAL_UPDATE)
+        connection.send_result(msg["id"],result)
+    except Exception as exc:
+        connection.send_error(msg["id"],"wtm_invalid",str(exc))
+
 @websocket_api.websocket_command({vol.Required("type"):"water_treatment_monitor/backfill",
-    vol.Optional("days",default=10):vol.All(vol.Coerce(int),vol.Range(min=1,max=31))})
+    vol.Optional("days",default=10950):vol.All(vol.Coerce(int),vol.Range(min=1,max=10950))})
 @websocket_api.require_admin
 @websocket_api.async_response
 async def ws_backfill(hass,connection,msg):
@@ -199,5 +246,5 @@ async def ws_export(hass,connection,msg):
 
 
 def register(hass):
-    for fn in (ws_get,ws_mutate,ws_backfill,ws_backup,ws_export):
+    for fn in (ws_get,ws_history,ws_mutate,ws_label_run,ws_backfill,ws_backup,ws_export):
         websocket_api.async_register_command(hass,fn)

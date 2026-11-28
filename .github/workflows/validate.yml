@@ -23,6 +23,8 @@ jobs:
         run: |
           node --check custom_components/water_treatment_monitor/frontend/water-treatment-card.js
           node tests/test_frontend.cjs
+          node tests/test_timeline.cjs
+          node tests/test_ph_submission.cjs
   hacs:
     runs-on: ubuntu-latest
     steps:

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 from contextlib import contextmanager
 import io
 import json
@@ -10,13 +11,14 @@ import os
 import shutil
 import sqlite3
 import time
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 import zipfile
 
-SCHEMA = 2
-TABLES_EXPORT = ("pump_runs", "pump_edges", "gaps", "quality_ranges", "schedules", "manual_runs", "ph_tests", "audit_log", "metadata")
+SCHEMA = 3
+TABLES_EXPORT = ("pump_runs", "pump_edges", "gaps", "quality_ranges", "schedules", "manual_runs", "ph_tests", "run_labels", "capacity_readings", "audit_log", "metadata")
 
 
 def timestamp(value: str | float | int) -> float:
@@ -113,6 +115,16 @@ class Archive:
                 actor TEXT NOT NULL, table_name TEXT NOT NULL,
                 row_id INTEGER, operation TEXT NOT NULL, before_json TEXT, after_json TEXT);
             CREATE INDEX IF NOT EXISTS idx_audit_changed ON audit_log(changed);
+            CREATE TABLE IF NOT EXISTS run_labels (
+                started REAL NOT NULL, stopped REAL NOT NULL,
+                classification TEXT NOT NULL CHECK(classification IN ('normal','testing','excluded','review')),
+                notes TEXT NOT NULL DEFAULT '', created REAL NOT NULL, updated REAL NOT NULL,
+                PRIMARY KEY(started,stopped));
+            CREATE TABLE IF NOT EXISTS capacity_readings (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                observed REAL NOT NULL, percent REAL NOT NULL CHECK(percent>=0 AND percent<=100),
+                notes TEXT NOT NULL DEFAULT '', created REAL NOT NULL, updated REAL NOT NULL);
+            CREATE INDEX IF NOT EXISTS idx_capacity_observed ON capacity_readings(observed);
             """)
             db.execute(f"PRAGMA user_version={SCHEMA}")
             self._set_default(db, "created_at", str(time.time()))
@@ -180,9 +192,6 @@ class Archive:
         if state not in ("on", "off", "unknown", "unavailable"):
             raise ValueError("Invalid pump state")
         with self.connect() as db:
-            floor = self._import_floor(db)
-            if floor is not None and when < floor:
-                return {"edge_inserted":False,"run_inserted":False,"below_import_floor":True}
             prev = db.execute("SELECT ts,state,origin FROM pump_edges WHERE ts<? ORDER BY ts DESC LIMIT 1", (when,)).fetchone()
             cur = db.execute("INSERT OR IGNORE INTO pump_edges(ts,state,origin) VALUES (?,?,?)", (when,state, "live_validated" if reliable_start and state=="on" else origin))
             result = {"edge_inserted": bool(cur.rowcount), "run_inserted": False}
@@ -222,10 +231,9 @@ class Archive:
             for ts,state,is_anchor in sorted(rows, key=lambda x:x[0]):
                 if state not in ("on","off","unknown","unavailable") or not start<=ts<=end:
                     continue
-                # The import floor is a hard ingestion boundary, not a quality
-                # annotation. Do not archive, pair, or claim coverage before it.
-                if floor is not None and ts < floor:
-                    continue
+                # RC8: import all available Recorder evidence. The former import
+                # floor is retained as the historic Testing classification boundary.
+                # No automatic deletion or inferred pre-floor usability.
                 accepted.append((ts,state,is_anchor))
                 if state == previous_state:
                     continue
@@ -249,7 +257,7 @@ class Archive:
             count=db.execute("SELECT COUNT(*) FROM pump_runs").fetchone()[0]
         return {"new_edges":new_edges,"total_runs":count,"coverage_from":coverage,
                 "import_floor":floor,"rows_accepted":len(accepted),
-                "rows_skipped_before_floor":sum(1 for ts,_,_ in rows if floor is not None and ts < floor)}
+                "rows_skipped_before_floor":0,"rows_classified_testing":sum(1 for ts,_,_ in accepted if floor is not None and ts < floor)}
 
     @staticmethod
     def _rebuild_runs(db: sqlite3.Connection) -> None:
@@ -272,18 +280,48 @@ class Archive:
         db.execute("INSERT INTO audit_log(changed,actor,table_name,row_id,operation,before_json,after_json) VALUES (?,?,?,?,?,?,?)",
                    (time.time(),actor,table,row_id,action,json.dumps(before) if before else None,json.dumps(after) if after else None))
 
-    def mutate_record(self, table: str, operation: str, values: dict, row_id: int | None, actor: str) -> dict:
-        if table not in ("schedules","manual_runs","ph_tests","quality_ranges"):
+    def mutate_record(self, table: str, operation: str, values: dict, row_id: int | None,
+                      actor: str, request_id: str | None = None) -> dict:
+        """Apply one mutation; a pH create request token is processed exactly once.
+
+        Receipt and record insert share one SQLite transaction. An identical
+        retry returns the original ID without a second sample or audit entry.
+        A reused token with different content is always an error.
+        """
+        if table not in ("schedules","manual_runs","ph_tests","quality_ranges","capacity_readings"):
             raise ValueError("Invalid table")
         allowed={
             "schedules": ("equipment","effective","start_time","duration_min","stage_min","cadence","interval_days","anchor_date","weekdays","notes"),
             "manual_runs": ("equipment","started","duration_min","notes"),
             "ph_tests": ("sampled","location","ph","notes"),
             "quality_ranges": ("started","ended","effect","reason","notes"),
+            "capacity_readings": ("observed","percent","notes"),
         }[table]
         if operation not in ("create","update","delete"):
             raise ValueError("Invalid operation")
         with self.connect() as db:
+            receipt_key = None
+            fingerprint = None
+            if request_id is not None:
+                if table != "ph_tests" or operation != "create":
+                    raise ValueError("Submission token is supported only for new pH samples")
+                if not isinstance(request_id, str) or not 1 <= len(request_id) <= 96 or not all(
+                    ch.isalnum() or ch in "-_" for ch in request_id
+                ):
+                    raise ValueError("Invalid pH submission token")
+                receipt_key = f"ph_submit:{actor}:{request_id}"
+                # This canonical payload is stable across retries and excludes
+                # generated created/updated timestamps.
+                canonical = {key: values.get(key, "" if key == "notes" else None)
+                             for key in ("sampled", "location", "ph", "notes")}
+                fingerprint = hashlib.sha256(json.dumps(canonical, sort_keys=True,
+                    separators=(",", ":"), allow_nan=False).encode()).hexdigest()
+                receipt = db.execute("SELECT value FROM metadata WHERE key=?", (receipt_key,)).fetchone()
+                if receipt:
+                    prior = json.loads(receipt["value"])
+                    if prior["fingerprint"] != fingerprint:
+                        raise ValueError("This pH submission was already saved with different values. Start a new entry.")
+                    return {"ok": True, "id": prior["id"], "replayed": True}
             before=None
             if operation != "create":
                 if row_id is None:
@@ -342,13 +380,50 @@ class Archive:
                             raise ValueError("This record changed elsewhere; refresh before editing")
                     db.execute(f"UPDATE {table} SET {','.join(f'{key}=?' for key in after)} WHERE id=?", (*after.values(),row_id))
                 after=dict(db.execute(f"SELECT * FROM {table} WHERE id=?",(row_id,)).fetchone())
+            if receipt_key is not None:
+                db.execute("INSERT INTO metadata(key,value) VALUES (?,?)",
+                    (receipt_key, json.dumps({"id": row_id, "fingerprint": fingerprint})))
             self._audit(db,actor,table,row_id,operation,before,after)
             return {"ok":True,"id":row_id}
 
+    def label_run(self, started: float, stopped: float, classification: str,
+                  notes: str, actor: str) -> dict:
+        """Admin annotations only; never alter the measured start/stop evidence."""
+        if classification not in ("normal", "testing", "excluded", "review"):
+            raise ValueError("Invalid pump run classification")
+        if not math.isfinite(started) or not math.isfinite(stopped):
+            raise ValueError("Invalid pump run identifier")
+        with self.connect() as db:
+            if not db.execute("SELECT 1 FROM pump_runs WHERE started=? AND stopped=?", (started,stopped)).fetchone():
+                raise ValueError("Pump run no longer exists; refresh")
+            prior=db.execute("SELECT * FROM run_labels WHERE started=? AND stopped=?",(started,stopped)).fetchone()
+            before=dict(prior) if prior else None
+            now=time.time()
+            db.execute("""INSERT INTO run_labels(started,stopped,classification,notes,created,updated)
+                VALUES(?,?,?,?,?,?) ON CONFLICT(started,stopped) DO UPDATE SET
+                classification=excluded.classification,notes=excluded.notes,updated=excluded.updated""",
+                (started,stopped,classification,str(notes)[:400],now,now))
+            current=dict(db.execute("SELECT * FROM run_labels WHERE started=? AND stopped=?",(started,stopped)).fetchone())
+            self._audit(db,actor,"run_labels",None,"upsert",before,current)
+            return {"ok":True,"classification":classification}
+
+    @staticmethod
+    def _quality_query() -> str:
+        return """SELECT r.*,l.classification AS manual_classification,l.notes AS classification_notes,
+            CASE
+            WHEN l.classification='normal' THEN 'usable'
+            WHEN l.classification='testing' THEN 'testing'
+            WHEN l.classification='excluded' THEN 'excluded'
+            WHEN r.started < COALESCE((SELECT CAST(value AS REAL) FROM metadata WHERE key='import_floor'), -1.0) THEN 'testing'
+            WHEN EXISTS (SELECT 1 FROM quality_ranges q WHERE q.effect='exclude'
+                AND q.started<r.stopped AND q.ended>r.started) THEN 'excluded'
+            ELSE 'usable' END AS quality
+            FROM pump_runs r LEFT JOIN run_labels l ON l.started=r.started AND l.stopped=r.stopped"""
+
     def list_records(self, table: str, start: float | None = None, end: float | None = None, limit: int = 2000) -> list[dict]:
-        if table not in ("pump_runs","schedules","manual_runs","ph_tests","quality_ranges","gaps","audit_log"):
+        if table not in ("pump_runs","schedules","manual_runs","ph_tests","quality_ranges","gaps","audit_log","capacity_readings","run_labels"):
             raise ValueError("Invalid table")
-        time_col={"pump_runs":"stopped","schedules":"effective","manual_runs":"started","ph_tests":"sampled","quality_ranges":"started","gaps":"ts","audit_log":"changed"}[table]
+        time_col={"pump_runs":"stopped","schedules":"effective","manual_runs":"started","ph_tests":"sampled","quality_ranges":"started","gaps":"ts","audit_log":"changed","capacity_readings":"observed","run_labels":"stopped"}[table]
         where=[];params=[]
         if start is not None:
             where.append(f"{time_col} >= ?");params.append(start)
@@ -359,63 +434,155 @@ class Archive:
             return [dict(r) for r in db.execute(stmt,(*params,min(limit,20000)))]
 
     def all_runs(self, start: float, end: float) -> list[dict]:
-        """Complete range for server-side analysis (not limited by graph point count)."""
+        """Archive runs with provenance-aware classifications (never alter raw edges)."""
         with self.connect() as db:
             return [dict(r) for r in db.execute(
-                """SELECT r.*, CASE WHEN EXISTS (
-                  SELECT 1 FROM quality_ranges q WHERE q.effect='exclude'
-                  AND q.started < r.stopped AND q.ended > r.started
-                ) THEN 'excluded' ELSE 'usable' END AS quality
-                FROM pump_runs r WHERE r.stopped>? AND r.started<? ORDER BY r.started""",(start,end))]
+                self._quality_query()+" WHERE r.stopped>? AND r.started<? ORDER BY r.started",(start,end))]
 
     def count(self) -> dict:
         with self.connect() as db:
             return {name: db.execute(f"SELECT COUNT(*) FROM {name}").fetchone()[0]
-                    for name in ("pump_runs","pump_edges","quality_ranges","schedules","manual_runs","ph_tests","gaps")}
+                    for name in ("pump_runs","pump_edges","quality_ranges","schedules","manual_runs","ph_tests","gaps","run_labels","capacity_readings")}
 
     def run_metrics(self, periods: dict[str, tuple[float,float]]) -> dict:
         out={}
         with self.connect() as db:
             for key,(start,end) in periods.items():
-                rows=[r[0] for r in db.execute("""SELECT r.seconds FROM pump_runs r
-                    WHERE r.stopped>=? AND r.stopped<? AND NOT EXISTS (
-                      SELECT 1 FROM quality_ranges q WHERE q.effect='exclude'
-                      AND q.started < r.stopped AND q.ended > r.started)
-                    ORDER BY r.seconds""",(start,end))]
-                excluded=db.execute("""SELECT COUNT(*) FROM pump_runs r
-                    WHERE r.stopped>=? AND r.stopped<? AND EXISTS (
-                      SELECT 1 FROM quality_ranges q WHERE q.effect='exclude'
-                      AND q.started < r.stopped AND q.ended > r.started)""",(start,end)).fetchone()[0]
-                n=len(rows)
+                classified=db.execute(
+                    self._quality_query()+" WHERE r.stopped>=? AND r.stopped<?",(start,end)).fetchall()
+                durations=sorted(float(r["seconds"]) for r in classified if r["quality"]=="usable")
+                n=len(durations)
                 def percentile(p):
                     if not n:return None
                     idx=(n-1)*p;lo=int(idx);hi=min(n-1,lo+1)
-                    return round(rows[lo]+(rows[hi]-rows[lo])*(idx-lo),1)
-                out[key]={"count":n,"excluded_count":excluded,"total_seconds":round(sum(rows),1),"mean_seconds":round(sum(rows)/n,1) if n else None,
-                          "median_seconds":percentile(.5),"p90_seconds":percentile(.9),"max_seconds":round(rows[-1],1) if n else None}
+                    return round(durations[lo]+(durations[hi]-durations[lo])*(idx-lo),1)
+                out[key]={"count":n,"excluded_count":len(classified)-n,
+                          "testing_count":sum(r["quality"]=="testing" for r in classified),
+                          "total_seconds":round(sum(durations),1),
+                          "mean_seconds":round(sum(durations)/n,1) if n else None,
+                          "median_seconds":percentile(.5),"p90_seconds":percentile(.9),
+                          "max_seconds":round(durations[-1],1) if n else None}
         return out
 
     def integrity(self) -> dict:
         with self.connect() as db:
             result=db.execute("PRAGMA quick_check").fetchone()[0]
-            first,latest=db.execute("""SELECT MIN(r.stopped),MAX(r.stopped) FROM pump_runs r
-                WHERE NOT EXISTS (SELECT 1 FROM quality_ranges q WHERE q.effect='exclude'
-                    AND q.started < r.stopped AND q.ended > r.started)""").fetchone()
+            # Filter the derived quality at the Python boundary: SQLite aliases
+            # cannot be referenced in a WHERE clause portably.
+            all_rows=db.execute(self._quality_query()).fetchall()
+            usable=[r for r in all_rows if r["quality"]=="usable"]
+            first=min((r["stopped"] for r in usable),default=None)
+            latest=max((r["stopped"] for r in usable),default=None)
             return {"ok":result=="ok","result":result,"earliest_run":first,"latest_run":latest,"file_bytes":self.path.stat().st_size}
 
+    def history_page(self, start: float, end: float, offset: int = 0,
+                     limit: int = 50, sort: str = "start", descending: bool = True,
+                     record_type: str = "", classification: str = "", search: str = "") -> dict:
+        """Stable, filtered history across all supported record types.
+
+        Paging, search and ordering occur in SQLite, not over graph samples.
+        """
+        if end <= start or not 0 <= offset <= 2_000_000 or not 1 <= limit <= 100:
+            raise ValueError("Invalid pagination or time range")
+        sort_columns = {"start":"started_at", "end":"ended_at", "duration":"seconds",
+                        "type":"record_type", "classification":"classification",
+                        "confidence":"confidence", "notes":"notes", "value":"CAST(value AS REAL)"}
+        if sort not in sort_columns:raise ValueError("Invalid sort column")
+        q=self._quality_query()
+        # All fields use homogeneous aliases; only display data is unified.
+        unified=f"""
+          SELECT 'pump_runs' source_table, printf('%.6f:%.6f',started,stopped) record_id,
+              'Pump Run' record_type, CASE quality WHEN 'usable' THEN 'Normal' WHEN 'testing' THEN 'Testing' ELSE 'Excluded' END classification,
+              'Well Pump' equipment,started started_at,stopped ended_at,seconds seconds,
+              'Measured' confidence, NULL value, COALESCE(classification_notes,'') notes, NULL updated
+            FROM ({q}) x
+          UNION ALL SELECT 'schedules', CAST(id AS TEXT), 'Schedule Revision', 'Scheduled',equipment,
+              effective,NULL,duration_min*60,'Configured',cadence,notes,updated FROM schedules
+          UNION ALL SELECT 'manual_runs',CAST(id AS TEXT),'Manual Regeneration','Reported',equipment,
+              started,started+duration_min*60,duration_min*60,'Reported',NULL,notes,updated FROM manual_runs
+          UNION ALL SELECT 'ph_tests',CAST(id AS TEXT),'pH Reading','Recorded',location,
+              sampled,NULL,NULL,'User entered',CAST(ph AS TEXT),notes,updated FROM ph_tests
+          UNION ALL SELECT 'capacity_readings',CAST(id AS TEXT),'Softener Capacity','Recorded','softener',
+              observed,NULL,NULL,'User entered',CAST(percent AS TEXT),notes,updated FROM capacity_readings
+          UNION ALL SELECT 'unpaired_edges',CAST(e.ts AS TEXT),'Unpaired Pump ON','Incomplete','Well Pump',
+              e.ts,NULL,NULL,'Partial observation',NULL,'No verified matching completed run',NULL
+              FROM pump_edges e WHERE e.state='on' AND NOT EXISTS
+                (SELECT 1 FROM pump_runs pr WHERE pr.started=e.ts)
+          UNION ALL SELECT 'gaps',CAST(ts AS TEXT),'Data Gap','Incomplete','Well Pump',
+              ts,NULL,NULL,'Missing coverage',NULL,reason,NULL FROM gaps
+          UNION ALL SELECT 'quality_ranges',CAST(id AS TEXT),'Quality Annotation',
+              CASE WHEN reason='commissioning' THEN 'Testing' ELSE 'Excluded' END,'Well Pump',
+              started,ended,ended-started,'Annotated',effect,notes,updated FROM quality_ranges
+        """
+        clauses=["started_at>=?", "started_at<?"]
+        params=[start,end]
+        if record_type:
+            clauses.append("record_type=?");params.append(record_type)
+        if classification:
+            clauses.append("classification=?");params.append(classification)
+        if search:
+            clauses.append("(LOWER(record_type) LIKE ? OR LOWER(classification) LIKE ? OR LOWER(equipment) LIKE ? OR LOWER(notes) LIKE ?)")
+            val="%"+str(search).lower()[:100]+"%"
+            # Literal % and _ escaping is not required to maintain security;
+            # match behavior is keyword-like and still parameterized.
+            params.extend([val]*4)
+        where=" AND ".join(clauses)
+        with self.connect() as db:
+            base="WITH history AS ("+unified+") "
+            count=db.execute(base+"SELECT COUNT(*) FROM history WHERE "+where,params).fetchone()[0]
+            sql=base+"SELECT * FROM history WHERE "+where+f" ORDER BY {sort_columns[sort]} {'DESC' if descending else 'ASC'}, started_at DESC LIMIT ? OFFSET ?"
+            rows=[dict(row) for row in db.execute(sql,[*params,limit,offset])]
+        return {"total":count,"offset":offset,"limit":limit,"rows":rows}
+
+    def unpaired_on_markers(self, start: float, end: float) -> list[dict]:
+        """Only show observed ON timestamps lacking a completed verified pair."""
+        with self.connect() as db:
+            return [dict(r) for r in db.execute("""SELECT e.ts,e.origin FROM pump_edges e
+                WHERE e.state='on' AND e.ts>=? AND e.ts<? AND NOT EXISTS
+                (SELECT 1 FROM pump_runs pr WHERE pr.started=e.ts)
+                ORDER BY e.ts DESC LIMIT 6000""",(start,end))]
+
+    def latest_ph(self) -> dict | None:
+        with self.connect() as db:
+            row=db.execute("SELECT sampled,location,ph FROM ph_tests ORDER BY sampled DESC LIMIT 1").fetchone()
+            return dict(row) if row else None
+
+    def snapshot_storage(self, folder: str) -> dict:
+        """Read-only filesystem diagnostics for local snapshot health."""
+        path=Path(folder)
+        snapshots=sorted(path.glob("*.sqlite3")) if path.exists() else []
+        total=sum(p.stat().st_size for p in snapshots if p.is_file())
+        newest=max((p.stat().st_mtime for p in snapshots),default=None)
+        disk=shutil.disk_usage(self.path.parent)
+        return {"count":len(snapshots),"bytes":total,"newest_at":newest,
+                "free_bytes":disk.free,"total_bytes":disk.total}
+
     def snapshot(self, destination: str) -> dict:
-        """SQLite online backup is consistent even while WAL is enabled."""
+        """Atomically publish a consistent SQLite backup; never replace an old one.
+
+        An interrupted copy must not masquerade as a completed snapshot.
+        """
         path=Path(destination)
-        path.parent.mkdir(parents=True, exist_ok=True)
+        path.parent.mkdir(parents=True,exist_ok=True)
         if path.exists():
-            raise FileExistsError("Backup path exists")
-        with self.connect() as src:
-            dest=sqlite3.connect(path)
-            try:
-                src.backup(dest)
-                dest.commit()
-            finally:
-                dest.close()
+            raise FileExistsError("Backup path exists; refusing to overwrite it")
+        fd,tmp=tempfile.mkstemp(prefix=".water-treatment-",suffix=".pending",dir=path.parent)
+        os.close(fd)
+        try:
+            with self.connect() as src:
+                dest=sqlite3.connect(tmp)
+                try:
+                    src.backup(dest)
+                    dest.commit()
+                    check=dest.execute("PRAGMA quick_check").fetchone()[0]
+                    if check!="ok":raise RuntimeError("Backup integrity check failed")
+                finally:
+                    dest.close()
+            # Hard link creates final file atomically with exclusive semantics.
+            # No code path deletes or replaces any existing .sqlite3 snapshot.
+            os.link(tmp,path)
+        finally:
+            Path(tmp).unlink(missing_ok=True)
         return {"path":str(path),"size":path.stat().st_size}
 
     def export_zip(self) -> bytes:

@@ -1,5 +1,37 @@
 # Changelog
 
+## 2.0.0 RC10 — one-shot pH submission and durable retry protection
+
+- Resolve the reproducible *repeated-save opportunity* in the pH-entry UI: after a successful pH CREATE, replace the editable form with a saved record confirmation and an explicit **Record another pH sample** button. Both the legacy Entries view and the Admin create form follow the same one-shot rule. Existing measured samples and notes are not deleted or modified.
+- Maintain a stable submission token on each prepared pH form. A retry of that specific CREATE uses the same token; changing form input after an error creates a new token. In-flight clicks are still guarded by the existing client lock.
+- Add server-side, transactionally committed request receipts stored in the existing SQLite `metadata` table. A repeated token with identical normalized pH content returns the original record ID and adds no new sample or audit entry; using the same token with different content is rejected. Deliberately starting a new sample gets a different token, even when its value happens to match an earlier reading.
+- Add backend retry/restart and old-archive compatibility tests plus frontend and Chromium one-shot submission tests. The Home Assistant archive remains **schema version 3**; no migration or destructive rewrite is required.
+- **Existing duplicates are preserved for manual, audited review.** They are not silently deleted or excluded. This release prevents repeated writes from the same prepared form; it does not claim to identify the original November 11 browser action with certainty, or prevent intentional repeated entry from a newly opened form.
+- No changes to pump backfill, monitoring, backup retention, timeline, or controller actions.
+
+
+## 2.0.0 RC9 — interactive time-lane chart and reliable hover (frontend-only)
+
+- Replace the native-SVG-title-only timeline interaction with an explicit browser tooltip, available through pointer hover, near-bar hit detection, and keyboard focus. Tooltips show the actual event timestamps, measured duration, context, and evidence status. Extend usable hover/focus detail to the analysis scatter chart, daily runtime chart and pH points.
+- Render the agreed **time-horizontal / event-type-vertical** eight-lane timeline: expected softener, expected neutralizer, measured pump runs, suspected regeneration, Testing, Incomplete/data gaps, proactive softener forecast and manually reported treatment events. Rectangular bars use distinct colors and inline duration/type labels when the time scale has enough space.
+- Add click-to-zoom (also Enter/Space on a focused event), chart-local zoom (1, 3, 6, 12, 24 hours, 7 days, 30 days when within the selected range), earlier/later browsing, and real date **and time** axis labels for sub-two-day ranges. The selected period remains controlled by the existing analysis range.
+- Make unavailable/unconfigured lanes explicit instead of leaving unlabelled blanks: demand-controlled softener schedules do **not** generate invented dates; uncalibrated retrospective and proactive predictions remain visibly unavailable, not falsely certified as absent.
+- Preserve observed source transitions, archive schema 3, import behavior, schedule definitions, History/Admin tables, pH records, backup retention, and all backend behavior. This is a visualization correction with **no database migration**.
+- Add RC9 timeline source tests and manual Chromium interaction testing with a locally mocked HA WebSocket response using operator-exported observations. Automated Python tests and existing frontend tests remain unchanged and must all pass.
+
+**Limitations:** This release corrects the presentation and inspectability of the timeline. It does not assert a verified proactive softener exhaustion forecast, a dependable unexpected-regeneration classifier, or pH duplicate prevention. Those remain independent development issues; no fabricated event markers or inferred equipment faults are shipped.
+
+## 2.0.0 RC8 — data preservation and History/Admin foundation
+
+- Upgrade archive schema additively from 2 to 3. Existing pump observations, runs, schedules, pH and audit log remain untouched. Existing cutoff is now a Testing classification boundary; backfill preserves previously skipped available observations.
+- Long-range Recorder backfill and 30-year historical analysis horizon; Recorder-purged observations still cannot be recovered.
+- Audited per-run classifications (Normal, Testing, Excluded, Review) and manual softener capacity observations. Original pump timestamps remain immutable.
+- Paginated, searchable, sortable History table; identical Admin table with single-row Save/Cancel editing, guarded by server-side administrator checks.
+- Preserve weekly snapshots indefinitely, publish atomic backup copies and expose local snapshot disk/free-space status with change-triggered persistent HA alerts.
+- Add dashboard pH-testing reminders, incomplete/unpaired observation reporting, and time-axis lanes reserved for future evidence-backed forecasts.
+- Known gaps: automatic inferred regeneration classification/notifications, a calibrated proactive softener forecast, and 16 MiB CSV ZIP WebSocket transport limit. See TRADEOFFS.md.
+
+
 ## 2.0.0 RC7 — recovery, evidence handling and pH integrity
 
 - Fix the confirmed `failed_unload` crash (`ConfigEntry.async_unload() missing 1 required positional argument: 'hass'`) by removing the nested config-entry unload call from `async_unload_entry`. Home Assistant performs `async_on_unload` cleanup after a successful platform unload.

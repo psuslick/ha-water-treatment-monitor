@@ -1,19 +1,47 @@
-# Water Treatment Monitor v2.0.0 RC7 — existing installation recovery (GUI only)
+# Water Treatment Monitor v2.0.0 RC10 — pH duplicate submission fix
 
-**Do not remove the Water Treatment Monitor integration entry, reset the database, or recreate pH helpers.** The current RC6 installation may be stuck in `failed_unload`. This release is a complete replacement repository for publication by the operator, not an automatic installation.
+**RC10 builds on RC9** and fixes repeated pH submission. The archive remains SQLite schema 3; the new request receipts use existing metadata storage. **No historical pH samples are automatically deleted or merged.** All RC9 timeline features remain.
 
-1. **Before upgrading:** Create a Home Assistant backup and retain an off-device copy. Ensure that `/config/water_treatment_monitor.sqlite3` is included. If possible, use File editor to confirm this file exists. An update does not replace it, but code changes and DB operations still carry risk.
-2. **GitHub (operator only):** Extract the entire RC7 ZIP. In your existing public GitHub repository `psuslick/ha-water-treatment-monitor`, upload the extracted repository files/folders (not the ZIP as a single file); include `.github/workflows/validate.yml` and `custom_components/water_treatment_monitor/`. Commit. The repository belongs to you; the assistant has not modified it.
-3. **Validate:** Check **Actions → Validate integration**. The `local-tests`, `hacs`, and `hassfest` jobs should pass before publishing. If any fail, stop and review the log rather than deploying that release.
-4. **Publish:** Create a GitHub **pre-release** tagged **`v2.0.0rc7`** pointing to the validated commit. Do not overwrite an older RC6 tag.
-5. **Home Assistant:** In HACS/Marketplace, open Water Treatment Monitor and update/download RC7. If the prerelease is not offered, refresh/reload repository information in HACS and check the selected prerelease version. Do **not** delete the existing integration entry.
-6. **Important:** Restart **Home Assistant Core fully** via **Settings → System → Restart**. A mere integration reload may still invoke the broken RC6 code before the newly installed files are loaded. Do not restart treatment equipment.
-7. **Dashboard resource:** Under **Settings → Dashboards → Resources**, the JavaScript module URL must be **exactly** `/water_treatment_monitor/water-treatment-card.js` (without any leading tab or space). **Edit the existing resource; do not add a duplicate.** The dashboard YAML already uses `custom:water-treatment-monitor-card` and does not need replacing. Hard-refresh the browser (`Ctrl+Shift+R`).
-8. **Verify monitoring:** In **Settings → Tools → States**, verify `sensor.water_treatment_archive_health` is `healthy`, `sensor.water_treatment_day_count` and `sensor.water_treatment_day_runtime` are not `unavailable`, and pump source `binary_sensor.pleasant_utility_well_pump_01` has a real `on` or `off` state. Under **Archive & backups**, check backfill status, archive counts and data-quality warnings. A healthy SQLite file does not by itself prove backfill completeness or physical sensor accuracy.
-9. **Verify helper selection without changing it:** Under **Settings → Devices & services → Water Treatment Monitor → Configure**, both fields should already be selected: `input_button.record_ph_reading_entry` and `input_number.final_treated_ph_entry`. **Do not save unchanged options just to test.** Select a measured value in the number helper and press the pH helper **once**; open **Manual runs & pH**, select a date range covering now and refresh. Confirm exactly one corresponding **treated** pH record. Do not use the helper's default 4.0 as a measurement.
-10. **Test dashboard pH separately:** In the card's own **Manual runs & pH** form, enter a real measured pH (the new entry starts blank) and save. Confirm an explicit save message and one persisted row. This form does not need the two legacy helpers. Use a different actual sample, or a deliberately timestamped/corrected record; do not invent calibration/test readings in the permanent archive.
-11. **Finish:** Confirm a verified pump cycle, daily/weekly metrics, expected schedule annotations (if physically confirmed), and a downloadable CSV export or SQLite snapshot. Download an off-device copy. Review **Settings → System → Logs** for fresh Water Treatment errors. Mark the release VERIFIED only after these checks succeed on the live installation.
+## Before updating
 
-**If it remains unavailable after a full restart:** Stop repeated presses and configuration saves. Capture the current integration error and relevant Water Treatment logs. Do not reinstall/remove the entry or delete `/config/water_treatment_monitor.sqlite3` as a troubleshooting shortcut. Backfill can be retried only after the integration is healthy and its import cutoff is understood.
+- In Home Assistant, create and retain an **off-device backup** that includes `/config/water_treatment_monitor.sqlite3` and the relevant integration files. Never delete the database or remove/recreate the integration entry to perform an update.
+- Your existing configured resource should remain `/water_treatment_monitor/water-treatment-card.js` — with **no leading tab or space**. Do not create a duplicate resource entry.
 
-**Limitations:** No live HA update or pH write is performed by this package; this is a code + local-test-validated RC7 candidate. GitHub publishing, HACS download, hardware evidence and live database durability remain operator-verified tasks. No installation scripts or command-line steps are required.
+## Manual publication: GitHub and HACS only
+
+1. Extract the complete RC10 ZIP supplied by the assistant.
+2. Open your existing GitHub repository **psuslick/ha-water-treatment-monitor**. Upload the extracted repository contents, replacing their previous versions in the **repository root** (not the ZIP as a single file). Include `.github/workflows/validate.yml` and the full `custom_components/water_treatment_monitor/` tree.
+3. Commit the replacement. Inspect **Actions → Validate integration** and confirm all three jobs (`local-tests`, `hacs`, `hassfest`) pass. Stop rather than publish on validation failure.
+4. Publish a new **prerelease** tag `v2.0.0rc10` pointing to the validated commit. Do not move or overwrite older tags.
+5. From Home Assistant's HACS/Marketplace, download the newly offered RC10 release. Do **not** remove the existing integration entry.
+6. Perform a full **Home Assistant Core restart** to ensure the integration's static JavaScript is refreshed; do not restart or change the water-treatment equipment.
+7. Open **Water Treatment** and hard-refresh the browser (`Ctrl+Shift+R`). If the old graph persists, check that the card's registered dashboard resource URL is correct and HACS updated the integration files. Do not add a duplicate resource.
+
+## Verify the pH duplicate-prevention fix
+
+1. Before installation: retain an off-device HA backup; optional CSV ZIP export is useful for comparing exact pH row IDs and counts. No existing duplicates are removed by this update.
+2. After the restart/hard-refresh, open **Admin → Add a new record → Add pH measurement** (or legacy Entries view if it is still accessible) and use a real measured pH value only. Do **not** create test measurements in your production archive.
+3. After one real save, verify the form is replaced by a confirmation identifying the saved record and a **Record another pH sample** button. The previous form should no longer accept a second Enter/click.
+4. Use **Record another pH sample** only for an actually distinct sample. Verify that existing history, audit entries, and chart data remain present.
+5. If you suspect a network retry, do not manually resubmit with a fresh form: use History to verify the original record first. Server-side retries with the same request token return the original record ID.
+6. The 24 preexisting extra duplicate records from the November 11 export **remain**. Review them by unique ID before using existing admin Delete controls; deletion is audited and must be explicitly chosen by the operator.
+
+## Verify the corrected timeline
+
+1. In **Overview**, select a period containing genuine pump runs (e.g. **24 hours**).
+2. Confirm the timeline contains eight separate labeled rows, with **time progressing horizontally** and each real event drawn as a colored rectangle/tick in its own lane.
+3. Hover over a **short pump run**. A readable floating tooltip should show its original ON and OFF timestamps, measured duration, and context. Move a few pixels beside the bar; nearby hit detection should still find the record.
+4. Select **Timeline zoom → 1 hour**, use **Earlier** until the desired run is visible, and hover again. A readable short-duration label should appear inside a block when it is sufficiently wide.
+5. Click a colored event block to zoom directly around its time; keyboard focus followed by Enter also zooms. Navigate to **Analysis**, hover over a scatter point and daily chart bar; verify readable tooltips. If you have pH readings, verify pH chart points also show detail when displayed within the selected analysis range.
+6. Check the neutralizer scheduled row against the real controller schedule. A scheduled block is **not evidence that the valve actuated**. The currently configured softener uses demand cadence and cannot predict fixed future regeneration dates from its schedule alone.
+7. Confirm **History** stays read-only and **Admin** retains editable records with the same archive data. Confirm `sensor.water_treatment_archive_health` remains `healthy` and pump history is unchanged.
+
+## Intentionally unavailable predictions
+
+- **Suspected regeneration** is a reserved lane for a future calibrated retrospective detector. It currently reports that its model is unavailable rather than drawing speculative bars.
+- **Proactive softener forecast** is a reserved lane until sufficient real controller-capacity measurements and predictive validation exist.
+- The November 11 pH duplicates remain in the archive for operator review. RC10 prevents repeated saves of a single prepared pH entry.
+
+**Rollback:** Because RC10 does not alter the schema version or rewrite records, returning to RC9 while retaining the schema-3 archive is supported as a code rollback. Previous request receipts may remain as harmless metadata. Preserve the original backup as insurance. This release is not runtime-verified on the operator's HA instance until the post-update checks succeed.
+
+No install scripts, terminal commands, direct repository changes, or HA state writes are performed by the assistant.
