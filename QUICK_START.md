@@ -1,47 +1,37 @@
-# Water Treatment Monitor v2.0.0 RC10 — pH duplicate submission fix
+# Water Treatment Monitor v2.0.0 — GUI-only update
 
-**RC10 builds on RC9** and fixes repeated pH submission. The archive remains SQLite schema 3; the new request receipts use existing metadata storage. **No historical pH samples are automatically deleted or merged.** All RC9 timeline features remain.
+This is the first stable-numbered package after RC10. **The source ZIP does not change GitHub or Home Assistant itself.** Never remove/recreate the existing integration to install it.
 
-## Before updating
+## Before updating: non-negotiable data protection
 
-- In Home Assistant, create and retain an **off-device backup** that includes `/config/water_treatment_monitor.sqlite3` and the relevant integration files. Never delete the database or remove/recreate the integration entry to perform an update.
-- Your existing configured resource should remain `/water_treatment_monitor/water-treatment-card.js` — with **no leading tab or space**. Do not create a duplicate resource entry.
+1. In Home Assistant, create an **off-device backup** and confirm it includes `/config/water_treatment_monitor.sqlite3` and any relevant app data. The SQLite archive is in `/config`, separate from HACS integration code. Use an HA backup and retain it off-device before upgrading. A previous v3 archive is needed to roll back to RC10 after the schema-4 migration.
+2. Do not delete existing pH records, the integration config entry, old database or local snapshots. The v2.0.0 code migrates the existing archive **additively from schema 3 to 4** on first setup.
+3. Confirm the existing dashboard JavaScript resource remains exactly `/water_treatment_monitor/water-treatment-card.js` (no leading whitespace), type **JavaScript Module**. Do not add a duplicate resource.
 
-## Manual publication: GitHub and HACS only
+## Publish in GitHub, install in HACS (no scripts)
 
-1. Extract the complete RC10 ZIP supplied by the assistant.
-2. Open your existing GitHub repository **psuslick/ha-water-treatment-monitor**. Upload the extracted repository contents, replacing their previous versions in the **repository root** (not the ZIP as a single file). Include `.github/workflows/validate.yml` and the full `custom_components/water_treatment_monitor/` tree.
-3. Commit the replacement. Inspect **Actions → Validate integration** and confirm all three jobs (`local-tests`, `hacs`, `hassfest`) pass. Stop rather than publish on validation failure.
-4. Publish a new **prerelease** tag `v2.0.0rc10` pointing to the validated commit. Do not move or overwrite older tags.
-5. From Home Assistant's HACS/Marketplace, download the newly offered RC10 release. Do **not** remove the existing integration entry.
-6. Perform a full **Home Assistant Core restart** to ensure the integration's static JavaScript is refreshed; do not restart or change the water-treatment equipment.
-7. Open **Water Treatment** and hard-refresh the browser (`Ctrl+Shift+R`). If the old graph persists, check that the card's registered dashboard resource URL is correct and HACS updated the integration files. Do not add a duplicate resource.
+1. Extract this entire source ZIP locally. Open your existing public GitHub repository **psuslick/ha-water-treatment-monitor**, use its web upload controls to replace the repo files with the extracted contents (not the ZIP itself or a containing folder). Preserve the `.github/workflows/validate.yml` and `custom_components/water_treatment_monitor/` paths.
+2. Commit. Inspect **Actions → Validate integration**; confirm `local-tests`, `hacs`, and `hassfest` succeed before releasing.
+3. Create a **new release** and new tag `v2.0.0` from that commit. Version in `manifest.json` is `2.0.0`. Do **not** overwrite the historical RC10 tag. Mark as ordinary release rather than a prerelease if the validation passed.
+4. Download/update through **HACS/Marketplace**, then fully **restart Home Assistant Core**. Do not restart the well pump or treatment controllers.
+5. Refresh the Water Treatment dashboard browser cache. Confirm archive health reports `healthy` and saved pump/pH history survives.
 
-## Verify the pH duplicate-prevention fix
+## Verify the newly accessible inputs
 
-1. Before installation: retain an off-device HA backup; optional CSV ZIP export is useful for comparing exact pH row IDs and counts. No existing duplicates are removed by this update.
-2. After the restart/hard-refresh, open **Admin → Add a new record → Add pH measurement** (or legacy Entries view if it is still accessible) and use a real measured pH value only. Do **not** create test measurements in your production archive.
-3. After one real save, verify the form is replaced by a confirmation identifying the saved record and a **Record another pH sample** button. The previous form should no longer accept a second Enter/click.
-4. Use **Record another pH sample** only for an actually distinct sample. Verify that existing history, audit entries, and chart data remain present.
-5. If you suspect a network retry, do not manually resubmit with a fresh form: use History to verify the original record first. Server-side retries with the same request token return the original record ID.
-6. The 24 preexisting extra duplicate records from the November 11 export **remain**. Review them by unique ID before using existing admin Delete controls; deletion is audited and must be explicitly chosen by the operator.
+1. Under **Overview**, find **Softener measurements and maintenance**. Existing readings appear there independent of the graph's date range; new installations display `Not recorded`, not guessed values.
+2. Use **Admin** (available to HA administrators) and its visible **Record readings and maintenance** buttons. Choose **Softener %** and enter the actual remaining percent displayed by the Culligan controller and the timestamp observed. Do not input an unmeasured value.
+3. **Calcite added** — enter the date/time added, the actual amount in **pounds**, and optional notes. These events are additions to the neutralizer; they do not estimate remaining media. A successful save closes the entry form, requiring a new selection to add another event.
+4. **Big Blue changed** — enter the replacement date/time, optional cartridge type/model, and notes. Do not confuse cartridge replacement with a backwash.
+5. Optional **Culligan meter** — choose whether the displayed gallons represent **daily usage** or the **cumulative total**. The two are not interchangeable. These readings will support later calibration; they do not turn pump runtime into actual gallons yet.
+6. Verify each save appears in **History** (read-only), with the same record and an Edit icon in **Admin**. History filters and sorting remain available. If records are outside the current date range, expand it before concluding they were lost.
+7. Under **Analysis**, confirm **Recorded softener capacity (%)** and **pH measurement trend** are visible. Neither draws invented readings or an unvalidated gallon forecast.
+8. Use Admin's **Export CSV ZIP** to confirm the three new CSV tables appear. Existing `ph_tests.csv`, pump history and audit log must remain unchanged by the migration.
 
-## Verify the corrected timeline
+## Pending design work (not part of this release)
 
-1. In **Overview**, select a period containing genuine pump runs (e.g. **24 hours**).
-2. Confirm the timeline contains eight separate labeled rows, with **time progressing horizontally** and each real event drawn as a colored rectangle/tick in its own lane.
-3. Hover over a **short pump run**. A readable floating tooltip should show its original ON and OFF timestamps, measured duration, and context. Move a few pixels beside the bar; nearby hit detection should still find the record.
-4. Select **Timeline zoom → 1 hour**, use **Earlier** until the desired run is visible, and hover again. A readable short-duration label should appear inside a block when it is sufficiently wide.
-5. Click a colored event block to zoom directly around its time; keyboard focus followed by Enter also zooms. Navigate to **Analysis**, hover over a scatter point and daily chart bar; verify readable tooltips. If you have pH readings, verify pH chart points also show detail when displayed within the selected analysis range.
-6. Check the neutralizer scheduled row against the real controller schedule. A scheduled block is **not evidence that the valve actuated**. The currently configured softener uses demand cadence and cannot predict fixed future regeneration dates from its schedule alone.
-7. Confirm **History** stays read-only and **Admin** retains editable records with the same archive data. Confirm `sensor.water_treatment_archive_health` remains `healthy` and pump history is unchanged.
+- Calibrated volume model based on actual Culligan metering and pump timing, excluding known treatment windows; **no estimated gallons are emitted yet**.
+- Softener exhaustion forecast (proactive), suspected-treatment-cycle detector (reactive), classification confidence and corresponding persistent notifications.
+- Verification of Culligan delayed-demand regeneration settings; no physical equipment programming is performed by this integration.
+- Longer-term pump-health baselines, optional pressure/flow/PumpSaver telemetry, and large-archive CSV streaming above the existing 16 MiB transport limit.
 
-## Intentionally unavailable predictions
-
-- **Suspected regeneration** is a reserved lane for a future calibrated retrospective detector. It currently reports that its model is unavailable rather than drawing speculative bars.
-- **Proactive softener forecast** is a reserved lane until sufficient real controller-capacity measurements and predictive validation exist.
-- The November 11 pH duplicates remain in the archive for operator review. RC10 prevents repeated saves of a single prepared pH entry.
-
-**Rollback:** Because RC10 does not alter the schema version or rewrite records, returning to RC9 while retaining the schema-3 archive is supported as a code rollback. Previous request receipts may remain as harmless metadata. Preserve the original backup as insurance. This release is not runtime-verified on the operator's HA instance until the post-update checks succeed.
-
-No install scripts, terminal commands, direct repository changes, or HA state writes are performed by the assistant.
+**Rollback:** Restore your pre-upgrade schema-3 database from the retained off-device backup *together with* RC10 code. Simply downgrading the code after schema 4 is applied is not supported. This release has been validated locally, but only a post-HACS restart and data review can verify live behavior.

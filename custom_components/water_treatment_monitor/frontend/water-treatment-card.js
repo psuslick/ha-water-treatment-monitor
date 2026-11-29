@@ -1,4 +1,4 @@
-/* Water Treatment Monitor 2.0.0 RC10 — independent local dashboard component.
+/* Water Treatment Monitor 2.0.0 — independent local dashboard component.
    No CDN; data via authenticated HA WebSocket; never controls any equipment. */
 const WTM_NS='http://www.w3.org/2000/svg';
 // A token belongs to a single prepared pH entry, not to each network attempt.
@@ -31,14 +31,14 @@ class WaterTreatmentCard extends HTMLElement {
     if(this._connected)return;this._connected=true;
     if(!this._initialized){
       this.tab='overview';this.range=1;this.customStart=Date.now()/1000-7*86400;this.customEnd=Date.now()/1000;
-      this.edit=null;this.rowEdit=null;this.historyData=null;this._phSaved=null;
+      this.edit=null;this.rowEdit=null;this.historyData=null;this._phSaved=null;this.newRecordTable=null;
       this.histType='';this.histClass='';this.histSearch='';this.histSort='start';this.histDesc=true;this.histOffset=0;
       this.busy=false;this.data=null;this._formDirty=false;this.notice='';this.timelineZoom=0;this.timelineAnchor=null;this._timelineHits=[];this._initialized=true;
     }
     if(!this.shadowRoot)this.attachShadow({mode:'open'});
     if(!this._handlersBound){
       this.shadowRoot.addEventListener('click',e=>this.click(e));
-      this.shadowRoot.addEventListener('input',e=>{const form=e.target?.closest?.('form[data-form]');if(form){this._formDirty=true;if(!this._mutationPending&&form.dataset.form==='ph_tests')delete form.dataset.requestId;}});
+      this.shadowRoot.addEventListener('input',e=>{const form=e.target?.closest?.('form[data-form]');if(form){this._formDirty=true;if(!this._mutationPending&&form.dataset.form!=='row-edit')delete form.dataset.requestId;}});
       this.shadowRoot.addEventListener('change',e=>this.change(e));
       this.shadowRoot.addEventListener('submit',e=>this.submit(e));
       this.shadowRoot.addEventListener('pointermove',e=>this.chartHover(e));
@@ -110,10 +110,25 @@ th button{background:none;border:0;padding:0;text-align:left;color:inherit;font-
     let last=a.health?.latest_run;
     return `<div class="metrics">${this.metric('Pump relay',String(st).toUpperCase(),st==='on'?`Reported ON for approximately ${duration(Math.max(0,Date.now()/1000-d.pump_last_changed))}; this is not a validated completed run`:`Last state change ${stamp(d.pump_last_changed)}`)}${this.metric('Last usable relay run',last?stamp(last):'Not archived',`Source: ${d.source_entity}`)}${this.metric('Archived relay intervals',num(a.counts.pump_runs),a.coverage_from?`Coverage recorded from ${stamp(a.coverage_from)}`:'Backfill pending or no available Recorder history')}${this.metric('Backfill',rel(a.backfill),a.last_backfill?`${a.last_backfill.new_edges} new edges in latest import`:'First import may be in progress')}</div>
     ${d.ph_reminder_days>0 && (!d.latest_ph || Date.now()/1000-d.latest_ph.sampled>d.ph_reminder_days*86400)?`<div class="notice">pH measurement reminder: ${d.latest_ph?'last recorded '+stamp(d.latest_ph.sampled):'no pH measurement recorded'}. Testing interval: ${d.ph_reminder_days} days. This is a dashboard reminder, not an alarm.</div>`:''}
+    <section class="panel"><h3>Softener measurements and maintenance</h3>${this.maintenanceSummary()}</section>
     <h3>Average quality-qualified relay interval</h3><div class="metrics">${met}</div>
     <section class="panel"><h3>Pump activity against treatment schedule</h3><p class="hint">Expected periods are based on the schedule revision effective at each point in time; overlapping pump cycles are measurements, not proof of regeneration.</p>${this.timeline()}</section>
     <section class="panel"><h3>Backup health</h3>${this.backupSummary()}</section>
     <div class="split"><section class="panel"><h3>Expected window comparison</h3>${this.windowSummary()}</section><section class="panel"><h3>Recent relay intervals</h3>${this.runTable(8)}</section></div>`;
+  }
+  maintenanceSummary(){
+    const latest=this.data?.latest_maintenance||{},capacity=latest.capacity,calcite=latest.calcite,filter=latest.big_blue,meter=latest.meter;
+    const cap=capacity?Number(capacity.percent).toFixed(1)+'%':'Not recorded';
+    const gal=meter?`${num(meter.gallons)} gal (${meter.reading_kind==='cumulative'?'total register':'controller daily'})`:'Not recorded';
+    const rows=`<div class="metrics">${this.metric('Softener remaining',cap,capacity?'Read '+stamp(capacity.observed):'Needs manual Culligan reading')}
+       ${this.metric('Calcite last added',calcite?num(calcite.pounds)+' lb':'Not recorded',calcite?stamp(calcite.observed):'No additions logged')}
+       ${this.metric('Big Blue last changed',filter?stamp(filter.observed):'Not recorded',filter?.cartridge||'No cartridge replacement logged')}
+       ${this.metric('Culligan meter',gal,meter?stamp(meter.observed):'No measured meter volume entered')}</div>`;
+    const links=this.isAdmin()?`<div class="actions"><button data-action="new-record" data-table="capacity_readings">Record softener %</button>
+      <button data-action="new-record" data-table="meter_readings">Record meter gallons</button>
+      <button data-action="new-record" data-table="calcite_additions">Log calcite</button>
+      <button data-action="new-record" data-table="big_blue_changes">Log filter change</button></div>`:'';
+    return rows+links+'<p class="hint">Projected water consumption is not yet calibrated. Pump runtime is measured; gallons are not. The softener exhaustion and suspected-regeneration forecasts remain separate unfinished models.</p>';
   }
   windowSummary(){const a=this.data.analysis;const missing=a.windows.filter(w=>!w.runs_overlapping_window).length;return `<div class="metrics" style="grid-template-columns:1fr 1fr">${this.metric('Expected windows',num(a.window_count),'In selected range')}${this.metric('No pump overlap',num(missing),'Review; not a failed-regeneration verdict')}</div>${a.unresolved_windows.length?`<div class="notice">${a.unresolved_windows.length} scheduled times fall on ambiguous or nonexistent DST times and require physical-controller verification.</div>`:''}<p class="hint">A pressure tank can satisfy some demand without starting the pump. Check sensor availability and phase timings before investigating a missing overlap.</p>${Object.entries(a.treatment_baseline||{}).map(([equip,v])=>`<p class="hint"><strong>${esc(equip)}:</strong> ${v.sample_windows} comparable windows with pumping; median ${duration(v.median_pump_seconds)}, P90 ${duration(v.p90_pump_seconds)}. Provisional context, not calibrated acceptance limits.</p>`).join('')}` }
   chartWrap(svg,kind){return `<div class="wtm-chart" data-chart="${esc(kind)}">${svg}<div class="wtm-tooltip" hidden role="status"></div></div>`}
@@ -284,7 +299,7 @@ th button{background:none;border:0;padding:0;text-align:left;color:inherit;font-
   }
   history(admin=false){
     const d=this.historyData,cols=[['type','Record Type'],['classification','Classification'],['start','Date'],['start','Start Time'],['end','End Time'],['duration','Total Duration'],['confidence','Confidence Level'],['value','Value'],['notes','Notes']];
-    const types=['','Pump Run','Schedule Revision','Manual Regeneration','pH Reading','Softener Capacity','Data Gap','Quality Annotation','Unpaired Pump ON'];
+    const types=['','Pump Run','Schedule Revision','Manual Regeneration','pH Reading','Softener Capacity','Calcite Addition','Big Blue Filter Change','Water Meter Reading','Data Gap','Quality Annotation','Unpaired Pump ON'];
     const classes=['','Normal','Testing','Incomplete','Excluded','Review','Scheduled','Reported','Recorded'];
     const opts=(arr,current)=>arr.map(v=>`<option value="${esc(v)}" ${v===current?'selected':''}>${esc(v||'All')}</option>`).join('');
     let html=`<section class="panel"><h3>${admin?'Admin records — inline editing':'Historical records'}</h3>
@@ -317,7 +332,7 @@ th button{background:none;border:0;padding:0;text-align:left;color:inherit;font-
   originalRecord(row){
     const src=row.source_table;
     if(src==='pump_runs')return row;
-    const recs=src==='schedules'?this.data.schedules:src==='manual_runs'?this.data.manual:src==='ph_tests'?this.data.tests:src==='capacity_readings'?this.data.capacity:src==='quality_ranges'?this.data.quality_ranges:[];
+    const recs=src==='schedules'?this.data.schedules:src==='manual_runs'?this.data.manual:src==='ph_tests'?this.data.tests:src==='capacity_readings'?this.data.capacity:src==='calcite_additions'?this.data.calcite:src==='big_blue_changes'?this.data.filter_changes:src==='meter_readings'?this.data.meter_readings:src==='quality_ranges'?this.data.quality_ranges:[];
     return recs?.find(x=>String(x.id)===String(row.record_id));
   }
   inlineFields(row){
@@ -337,6 +352,12 @@ th button{background:none;border:0;padding:0;text-align:left;color:inherit;font-
         ['started','Start date/time','datetime-local',localInput(r.started)],['duration_min','Minutes','number',r.duration_min],['notes','Notes','textarea',r.notes]];
     }else if(id==='capacity_readings'){
       f=[['observed','Reading date/time','datetime-local',localInput(r.observed)],['percent','Remaining %','number',r.percent],['notes','Notes','textarea',r.notes]];
+    }else if(id==='calcite_additions'){
+      f=[['observed','When added','datetime-local',localInput(r.observed)],['pounds','Calcite (lb)','number',r.pounds],['notes','Notes','textarea',r.notes]];
+    }else if(id==='big_blue_changes'){
+      f=[['observed','When replaced','datetime-local',localInput(r.observed)],['cartridge','Cartridge type (optional)','text',r.cartridge||''],['notes','Notes','textarea',r.notes]];
+    }else if(id==='meter_readings'){
+      f=[['observed','Reading timestamp','datetime-local',localInput(r.observed)],['reading_kind','Value meaning','select',r.reading_kind,[['daily','Daily usage'],['cumulative','Cumulative total']]],['gallons','Gallons','number',r.gallons],['notes','Notes','textarea',r.notes]];
     }else if(id==='schedules'){
       f=[['equipment','Equipment','select',r.equipment,[['softener','Softener'],['neutralizer','Neutralizer']]],
         ['effective','Effective date/time','datetime-local',localInput(r.effective)],['start_time','Controller clock','time',r.start_time],
@@ -351,8 +372,37 @@ th button{background:none;border:0;padding:0;text-align:left;color:inherit;font-
     return `<form class="row-fields" data-form="row-edit"><div class="row-edit-fields">${this.fields(f)}</div></form>
       <p class="hint">Use the ✓ icon in this row to save, or × to cancel. All changes are audited.</p>`;
   }
-  admin(){return this.history(true)+`<details class="panel"><summary>Add a new record</summary>${this.addForms()}</details>
-    <section class="panel"><h3>Archive and backup controls</h3>${this.backupPanel()}</section>`}
+  admin(){return this.quickRecordPanel()+this.history(true)+
+    `<section class="panel"><h3>Archive and backup controls</h3>${this.backupPanel()}</section>`}
+  quickRecordPanel(){
+    const defs=[['capacity_readings','Softener %'],['meter_readings','Culligan meter'],
+      ['calcite_additions','Calcite added'],['big_blue_changes','Big Blue changed'],
+      ['ph_tests','pH measurement'],['manual_runs','Manual backwash'],
+      ['schedules','Controller schedule'],['quality_ranges','Quality annotation']];
+    const type=this.newRecordTable;
+    let out=`<section class="panel"><h3>Record readings and maintenance</h3>
+      <p class="hint">These dated entries go into the permanent local archive. No device is controlled; no unmeasured water volume or controller capacity is assumed.</p><div class="actions">
+      ${defs.map(([id,name])=>`<button type="button" data-action="new-record" data-table="${id}" class="${type===id?'primary':''}">${esc(name)}</button>`).join('')}</div>`;
+    if(type){
+      let fields=[];
+      const observed=['observed','Date and time','datetime-local',localInput()];
+      if(type==='capacity_readings')fields=[observed,['percent','Remaining capacity (%)','number',''],['notes','Notes','textarea','']];
+      if(type==='meter_readings')fields=[observed,['reading_kind','Controller reading','select','daily', [['daily','Daily usage, gallons'],['cumulative','Cumulative meter total, gallons']]],['gallons','Displayed gallons','number',''],['notes','Notes / source','textarea','']];
+      if(type==='calcite_additions')fields=[observed,['pounds','Calcite added (lb)','number',''],['notes','Notes','textarea','']];
+      if(type==='big_blue_changes')fields=[observed,['cartridge','Cartridge type / model (optional)','text',''],['notes','Notes','textarea','']];
+      if(type==='ph_tests')fields=[['sampled','Sample date/time','datetime-local',localInput()],['location','Sample location','select','treated',[['treated','Treated'],['raw','Raw']]],['ph','Measured pH','number',''],['notes','Notes','textarea','']];
+      if(type==='manual_runs')fields=[['equipment','Equipment','select','softener',[['softener','Softener'],['neutralizer','Neutralizer']]],['started','Observed start','datetime-local',localInput()],['duration_min','Duration (minutes)','number',''],['notes','Notes','textarea','']];
+      if(type==='schedules')fields=[['equipment','Equipment','select','softener',[['softener','Softener'],['neutralizer','Neutralizer']]],['effective','Effective date/time','datetime-local',localInput()],['start_time','Controller clock','time','01:30'],['duration_min','Cycle minutes','number',''],['stage_min','Initial stage minutes','number','0'],['cadence','Recurrence','select','unknown',[['unknown','Unknown'],['demand','Demand'],['daily','Daily'],['interval','Every N days'],['weekdays','Weekdays']]],['interval_days','Interval days','number','1'],['anchor_date','Anchor date, if applicable','date',''],['weekdays','Weekdays 0–6, if applicable','text',''],['notes','Evidence / notes','textarea','']];
+      if(type==='quality_ranges')fields=[['started','From','datetime-local',localInput(Date.now()/1000-3600)],['ended','To','datetime-local',localInput()],['effect','Disposition','select','review',[['review','Review only'],['exclude','Exclude']]],['reason','Reason','select','unverified',[['unverified','Unverified'],['commissioning','Commissioning'],['maintenance','Maintenance'],['other','Other']]],['notes','Notes','textarea','']];
+      out+=`<div class="panel"><h3>${esc(defs.find(d=>d[0]===type)?.[1]||type)}</h3>`;
+      if(type==='meter_readings')out+='<p class="hint">Read the Culligan display. Daily usage is a displayed daily value; cumulative is the total register. These are not the same as whole-house well-pump gallons. No projected gallons will be shown until separately calibrated.</p>';
+      if(type==='capacity_readings')out+='<p class="hint">Enter the percentage currently shown on the Culligan controller, with the time observed. These readings are retained for future forecast calibration.</p>';
+      out+=(type==='ph_tests'&&this._phSaved)?this.phSavedConfirmation():
+        `<form data-form="${esc(type)}" class="form-grid">${this.fields(fields)}<div class="actions"><button type="submit" class="primary">Save to archive</button><button type="button" data-action="new-close">Cancel</button></div></form>`;
+      out+='</div>';
+    }
+    return out+'</section>';
+  }
   addForms(){
     const ph=this.fields([['sampled','Sample date/time','datetime-local',localInput()],['location','Location','select','treated',[['treated','Treated'],['raw','Raw']]],['ph','pH','number',''],['notes','Notes','textarea','']]);
     const manual=this.fields([['equipment','Equipment','select','softener',[['softener','Softener'],['neutralizer','Neutralizer']]],['started','Start','datetime-local',localInput()],['duration_min','Duration (minutes)','number',60],['notes','Notes','textarea','']]);
@@ -389,7 +439,11 @@ th button{background:none;border:0;padding:0;text-align:left;color:inherit;font-
     <section class="panel"><h3>Daily pump runtime by context</h3><p class="hint">Measured seconds are apportioned exactly across ordinary, expected and manual windows, and split at HA-local midnight. Excluded intervals are not included in the bars.</p>${this.dailyChart()}</section>
     <section class="panel"><h3>Ordinary-use anomaly candidates</h3><p class="hint">Visible only after at least 20 ordinary runs establish a provisional baseline. Short/long exceptions are statistical leads, not diagnosis or emergency alarms.</p>${this.table(['Completed','Review','Duration','Provisional boundary'],(a.ordinary_anomalies||[]).slice(-80).map(v=>[stamp(v.time),v.type,duration(v.seconds),duration(v.threshold)]))}</section>
     <section class="panel"><h3>Backwash window performance</h3>${this.table(['Start','Equipment','Starts inside','Runs overlapping','Total active','Initial stage','Quality','Comparison'],a.windows.slice(-100).map(w=>[stamp(w.start),w.equipment,String(w.pump_starts_inside_window),String(w.runs_overlapping_window),duration(w.pump_active_seconds),duration(w.stage_pump_active_seconds),w.quality,w.comparison]))}</section>
-    <section class="panel"><h3>Expected cycles without recorded pump overlap</h3>${this.table(['Expected cycle','Equipment','Recorded overlaps','Coverage'],a.windows.filter(w=>!w.runs_overlapping_window).slice(-60).map(w=>[stamp(w.start),w.equipment,String(w.runs_overlapping_window),w.quality]))}</section>`}
+    <section class="panel"><h3>Expected cycles without recorded pump overlap</h3>${this.table(['Expected cycle','Equipment','Recorded overlaps','Coverage'],a.windows.filter(w=>!w.runs_overlapping_window).slice(-60).map(w=>[stamp(w.start),w.equipment,String(w.runs_overlapping_window),w.quality]))}</section>
+    <section class="panel"><h3>Recorded softener capacity (%)</h3><p class="hint">Observed Culligan display readings only. Changes between samples are not assumed to be linear or to indicate a specific regeneration.</p>${this.capacityChart()}</section>
+    <section class="panel"><h3>pH measurement trend</h3>${this.phChart()}</section>
+    <section class="panel"><h3>Culligan meter readings</h3><p class="hint">Measured controller-display gallons, not inferred whole-house water volume. Daily and cumulative readings must not be combined as if they were the same units.</p>${this.table(['Recorded','Kind','Gallons','Notes'],(this.data.meter_readings||[]).map(r=>[stamp(r.observed),r.reading_kind,num(r.gallons),r.notes||'—']))}</section>
+    <section class="panel"><h3>Projected water consumption</h3><p class="hint">Not calibrated. The relay records pump runtime, not flow. We need measured consumption paired with the pump-run history, plus verified treatment exclusions, before displaying an estimated gallon total or forecasting softener exhaustion.</p></section>`}
   scatter(){const rs=this.data.analysis.runs;if(!rs.length)return '<p class="hint">No paired relay intervals in the selected range. Try backfill or expand the range.</p>';
     const w=1050,h=260,l=62,t=22,bar=205,b=35,xmax=this.data.selected.end,xmin=this.data.selected.start,max=Math.max(60,...rs.filter(r=>r.quality!=='excluded').map(r=>r.seconds))*1.15;
     let s=`<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="Pump run duration scatter plot">`;
@@ -409,7 +463,7 @@ th button{background:none;border:0;padding:0;text-align:left;color:inherit;font-
     const controller=this.data?.timezone;
     return controller&&browser!==controller?`<div class="notice">Your browser time zone is ${esc(browser)}, but HA is ${esc(controller)}. Date/time inputs below use the browser time zone; controller start clocks and daily charts use HA time. Verify timestamp conversions before saving.</div>`:'';
   }
-  fields(info){return info.map(([name,label,type,value,opts])=>`<div class="field"><label for="${name}">${esc(label)}</label>${type==='select'?`<select name="${name}" id="${name}">${opts.map(([val,text])=>`<option value="${esc(val)}" ${String(value)===String(val)?'selected':''}>${esc(text)}</option>`).join('')}</select>`:type==='textarea'?`<textarea name="${name}" id="${name}">${esc(value)}</textarea>`:`<input name="${name}" id="${name}" type="${type}" value="${esc(value??'')}" ${type==='number'?'step="any"':''} ${['anchor_date','weekdays'].includes(name)?'':'required'}>`}</div>`).join('')}
+  fields(info){return info.map(([name,label,type,value,opts])=>`<div class="field"><label for="${name}">${esc(label)}</label>${type==='select'?`<select name="${name}" id="${name}">${opts.map(([val,text])=>`<option value="${esc(val)}" ${String(value)===String(val)?'selected':''}>${esc(text)}</option>`).join('')}</select>`:type==='textarea'?`<textarea name="${name}" id="${name}">${esc(value)}</textarea>`:`<input name="${name}" id="${name}" type="${type}" value="${esc(value??'')}" ${type==='number'?'step="any"':''} ${['anchor_date','weekdays','cartridge'].includes(name)?'':'required'}>`}</div>`).join('')}
   schedules(){const r=this.edit?.table==='schedules'?this.edit.record:null;
     const model={equipment:r?.equipment||'softener',effective:r?.effective||Date.now()/1000,start_time:r?.start_time||'02:00',duration_min:r?.duration_min||90,stage_min:r?.stage_min??0,cadence:r?.cadence||'unknown',interval_days:r?.interval_days||1,anchor_date:r?.anchor_date||'',weekdays:r?.weekdays||'',notes:r?.notes||''};
     const form=this.fields([['equipment','Equipment','select',model.equipment,[['softener','Water softener'],['neutralizer','Calcite neutralizer']]],['effective','Effective from (date/time)','datetime-local',localInput(model.effective)],['start_time','Controller start time (HA local)','time',model.start_time],['duration_min','Total active cycle (minutes)','number',model.duration_min],['stage_min','Initial backwash phase (minutes)','number',model.stage_min],['cadence','Actual recurrence','select',model.cadence,[['unknown','Unknown — no predicted runs'],['demand','Demand-triggered — no predicted dates'],['daily','Every day'],['interval','Every N days'],['weekdays','Selected weekdays']]],['interval_days','Every N days (if interval)','number',model.interval_days],['anchor_date','Known anchor date (if interval)','date',model.anchor_date],['weekdays','Weekdays 0=Mon … 6=Sun (comma-separated)','text',model.weekdays],['notes','Source / controller verification notes','textarea',model.notes]]);
@@ -422,6 +476,18 @@ th button{background:none;border:0;padding:0;text-align:left;color:inherit;font-
     return `${this.timeZoneNotice()}<div class="split"><section class="panel"><h3>${editM?'Correct manual backwash':'Record one-off manual backwash'}</h3><p class="hint">Reported event, not a valve state measurement.</p><form data-form="manual_runs" class="form-grid" style="grid-template-columns:repeat(2,minmax(0,1fr))">${formM}<div class="actions" style="grid-column:1/-1"><button type="submit" class="primary">${editM?'Update':'Add manual run'}</button>${editM?'<button type="button" data-action="cancel-edit">Cancel edit</button>':''}</div></form></section>
       <section class="panel"><h3>${editP?'Correct pH sample':'Record pH sample'}</h3><p class="hint">Date-specific samples. Multiple samples on a day are supported; editing changes only the selected record.</p>${this._phSaved&&!editP?this.phSavedConfirmation():`<form data-form="ph_tests" class="form-grid" style="grid-template-columns:repeat(2,minmax(0,1fr))">${formP}<div class="actions" style="grid-column:1/-1"><button type="submit" class="primary">${editP?'Update':'Record pH'}</button>${editP?'<button type="button" data-action="cancel-edit">Cancel edit</button>':''}</div></form>`}</section></div>
       <section class="panel"><h3>pH trend</h3>${this.phChart()}</section><section class="panel"><h3>Manual backwash records</h3>${this.recordTable('manual_runs')}</section><section class="panel"><h3>pH sample history</h3>${this.recordTable('ph_tests')}</section>`}
+  capacityChart(){
+    const rows=(this.data.capacity||[]).filter(r=>Number.isFinite(r.observed)&&Number.isFinite(r.percent)).sort((a,b)=>a.observed-b.observed);
+    if(!rows.length)return '<p class="hint">No softener capacity readings in this time range. Use Admin → Softener % to enter an observed controller value.</p>';
+    const {start:lo,end:hi}=this.data.selected;const w=1050,h=230,l=55,right=30,top=14,base=192;
+    let svg=`<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="Observed Culligan remaining-capacity percentage samples">`;
+    for(let pct=0;pct<=100;pct+=20){const y=base-(pct/100)*(base-top);svg+=`<line class="gridline" x1="${l}" x2="${w-right}" y1="${y}" y2="${y}"/><text x="${l-8}" y="${y+4}" text-anchor="end" fill="currentColor" font-size="10">${pct}%</text>`;}
+    for(const r of rows){const x=l+Math.max(0,Math.min(1,(r.observed-lo)/(hi-lo)))*(w-l-right),y=base-r.percent/100*(base-top);
+      const tip=`Culligan remaining: ${Number(r.percent).toFixed(1)}%\nObserved: ${stamp(r.observed)}\n${r.notes||'Manual controller reading'}`;
+      svg+=`<circle cx="${x}" cy="${y}" r="6" fill="${WTM_COLORS.softener}" data-tip="${esc(tip)}" tabindex="0" aria-label="${esc(tip)}"><title>${esc(tip)}</title></circle>`;
+    }
+    return this.chartWrap(svg+'</svg>','capacity');
+  }
   phChart(){const rows=this.data.tests||[];if(!rows.length)return '<p class="hint">No saved pH samples in the selected range.</p>';
     const lo=this.data.selected.start,hi=this.data.selected.end,w=1050,h=230,l=55,right=30,top=14,base=192;
     let s=`<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="Raw and treated pH history">`;
@@ -461,7 +527,16 @@ th button{background:none;border:0;padding:0;text-align:left;color:inherit;font-
       if(this.tab==='history'||this.tab==='admin')await this.loadHistory();this.render();return}
     const action=t.dataset.action;
     if(action==='refresh'){await this.refresh();return}
-    if(action==='ph-new'){this._phSaved=null;this._formDirty=false;this.render();return}
+    if(action==='ph-new'){this._phSaved=null;this._formDirty=false;this.newRecordTable='ph_tests';this.render();return}
+    if(action==='new-record'){
+      if(!this.isAdmin()||!this._unsavedOkay())return;
+      this._formDirty=false;this._phSaved=null;this.rowEdit=null;this.newRecordTable=t.dataset.table;this.tab='admin';
+      await this.loadHistory();this.render();return;
+    }
+    if(action==='new-close'){
+      if(!this._unsavedOkay())return;
+      this._formDirty=false;this.newRecordTable=null;this.render();return;
+    }
     if(action==='timeline-prev'||action==='timeline-next'){
       const view=this.timelineWindow(),shift=(action==='timeline-next'?1:-1)*view.span;
       this.timelineAnchor=Math.max(this.data.selected.start+view.span,Math.min(this.data.selected.end,view.end+shift));
@@ -496,7 +571,7 @@ th button{background:none;border:0;padding:0;text-align:left;color:inherit;font-
   }
   change(e){
     const form=e.target?.closest?.('form[data-form]');
-    if(form){this._formDirty=true;if(!this._mutationPending&&form.dataset.form==='ph_tests')delete form.dataset.requestId;}
+    if(form){this._formDirty=true;if(!this._mutationPending&&form.dataset.form!=='row-edit')delete form.dataset.requestId;}
     if(e.target?.id==='timeline-zoom'){
       this.timelineZoom=Number(e.target.value);this.timelineAnchor=null;this.render();return;
     }
@@ -512,6 +587,13 @@ th button{background:none;border:0;padding:0;text-align:left;color:inherit;font-
     }
     if(table==='schedules'){vals.start_time=vals.start_time.slice(0,5);vals.duration_min=Number(vals.duration_min);vals.stage_min=Number(vals.stage_min);vals.interval_days=Number(vals.interval_days)}
     if(table==='manual_runs')vals.duration_min=Number(vals.duration_min);
+    for(const key of ['pounds','gallons'])if(key in vals){
+      const raw=String(vals[key]).trim();vals[key]=raw===''?NaN:Number(raw);
+      if(!Number.isFinite(vals[key])||vals[key]<0||(key==='pounds'&&vals[key]===0)){
+        this._showFormError(`Enter a valid ${key==='pounds'?'positive calcite amount (lb)':'measured gallon reading'}.`,table);return;
+      }
+    }
+
     if(table==='capacity_readings'){
       const entered=String(vals.percent??'').trim();vals.percent=entered===''?NaN:Number(entered);
       if(!Number.isFinite(vals.percent)||vals.percent<0||vals.percent>100){this._showFormError('Enter an actual capacity reading from 0 through 100%.',table);return}
@@ -527,12 +609,12 @@ th button{background:none;border:0;padding:0;text-align:left;color:inherit;font-
     }
     const edit=this.edit?.table===table?this.edit.record:null;
     if(edit){vals.updated=edit.updated}
-    if(table==='ph_tests'&&!edit){
-      if(this._phSaved)return; // a completed form cannot be submitted again
-      // The token stays on the existing form during failures or retries.
+    if(!edit){
+      if(table==='ph_tests'&&this._phSaved)return;
+      // One prepared form = one durable request identity, even after a retry.
       form.dataset.requestId ||= phSubmissionToken();
       await this.mutate(table,'create',vals,undefined,form.dataset.requestId);
-    }else await this.mutate(table,edit?'update':'create',vals,edit?.id);
+    }else await this.mutate(table,'update',vals,edit?.id);
   }
   async saveInlineRow(){
     if(!this.isAdmin()||!this.rowEdit||this._mutationPending)return;
@@ -540,7 +622,7 @@ th button{background:none;border:0;padding:0;text-align:left;color:inherit;font-
     if(!source||!form){this.error='Selected record is unavailable for editing; refresh';this.render();return}
     const vals=Object.fromEntries(new FormData(form));
     for(const key of ['effective','started','ended','sampled','observed'])if(vals[key])vals[key]=new Date(vals[key]).getTime()/1000;
-    for(const key of ['duration_min','stage_min','interval_days','ph','percent'])if(key in vals){
+    for(const key of ['duration_min','stage_min','interval_days','ph','percent','pounds','gallons'])if(key in vals){
       if(String(vals[key]).trim()===''){this.error='Please provide a measured number; a blank value is not zero';this.render();return}
       vals[key]=Number(vals[key]);
     }
@@ -563,10 +645,11 @@ th button{background:none;border:0;padding:0;text-align:left;color:inherit;font-
     try{
       this.busy=true;
       const payload={table,operation,values};if(record_id!=null)payload.record_id=record_id;
-      if(table==='ph_tests' && operation==='create')payload.request_id=request_id||phSubmissionToken();
+      if(operation==='create')payload.request_id=request_id||phSubmissionToken();
       const result=await this.call('mutate',payload);
       if(table==='ph_tests' && operation==='create')this._phSaved={id:result?.id};
       this._formDirty=false;this.edit=null;this.error='';
+      if(operation==='create' && table!=='ph_tests')this.newRecordTable=null;
       if(table==='ph_tests' && operation!=='delete'){
         const when=values.sampled;
         const outside=Number.isFinite(when) && this.data?.selected &&

@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.0.0 — accessible readings and durable water-treatment maintenance history
+
+- The previous RC10 **softener capacity input was present but effectively hidden**: navigation no longer linked to the legacy Entries view, and Admin nested entry forms in a collapsed section. Place clearly labeled quick-entry controls at the top of **Admin** and add read-only latest readings on **Overview**. Non-admin users continue to have no create/edit actions.
+- Add independent, permanent, audited **calcite additions** (timestamp, amount in pounds, notes) and **Big Blue filter changes** (timestamp, optional cartridge type, notes). Both participate in the unified History/Admin table, filtering, sorting, pagination, editor, CSV export and regular database snapshots.
+- Add optional manual **Culligan meter display readings** with explicit `daily` or `cumulative` types and gallons; these are measurements from the controller, **not** fabricated pump-derived flow or whole-house water use.
+- Restore pH trend visibility in Analysis and add a scatter/hover chart for manually observed softener remaining-capacity percentages, without interpolating an unobserved depletion curve.
+- Add most recent softener %, calcite, Big Blue and Culligan meter reading summaries regardless of the currently selected graph range. Retain the unchanged time-axis event lanes and independently derived pump-run metrics.
+- Add an **additive schema 3 → 4 upgrade** (`calcite_additions`, `big_blue_changes`, `meter_readings`); no prior tables, observations, history, audit rows or local snapshots are deleted or rotated. Create an off-device HA/SQLite backup before deploying; old code cannot read schema 4 without restoring schema-3 backup.
+- Retain RC10 pH one-shot behavior and extend durable request-token idempotency to manually created records, including capacity, calcite, filter and meter entries. Provide new migration/history/export and frontend regression tests.
+- **Not implemented:** gallons projected from pump runtime, a calibrated softener exhaustion forecast, automated softener/neutralizer suspected-regeneration detection, automated inference notifications, new physical sensors, or controller configuration changes. Source data/precision are insufficient to label those outcomes as actual measured events.
+
+
 ## 2.0.0 RC10 — one-shot pH submission and durable retry protection
 
 - Resolve the reproducible *repeated-save opportunity* in the pH-entry UI: after a successful pH CREATE, replace the editable form with a saved record confirmation and an explicit **Record another pH sample** button. Both the legacy Entries view and the Admin create form follow the same one-shot rule. Existing measured samples and notes are not deleted or modified.

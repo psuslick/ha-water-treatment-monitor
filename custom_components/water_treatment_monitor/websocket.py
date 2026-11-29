@@ -19,7 +19,7 @@ from .const import DOMAIN, SIGNAL_UPDATE
 from .db import timestamp
 
 _LOGGER=logging.getLogger(__name__)
-TYPES=("schedules","manual_runs","ph_tests","quality_ranges","capacity_readings")
+TYPES=("schedules","manual_runs","ph_tests","quality_ranges","capacity_readings","calcite_additions","big_blue_changes","meter_readings")
 
 
 def manager(hass):
@@ -76,6 +76,23 @@ def _validate(table:str,values:dict) -> dict:
         x["observed"]=timestamp(values["observed"])
         x["percent"]=round(float(values["percent"]),2)
         if not 0<=x["percent"]<=100:raise ValueError("Capacity must be 0–100%")
+    elif table in ("calcite_additions", "big_blue_changes", "meter_readings"):
+        x["observed"]=timestamp(values["observed"])
+        if x["observed"] > time.time()+86400:
+            raise ValueError("Recorded maintenance or meter observation cannot be in the future")
+        if table=="calcite_additions":
+            x["pounds"]=float(values["pounds"])
+            if not math.isfinite(x["pounds"]) or not 0<x["pounds"]<=1000:
+                raise ValueError("Enter a positive amount of calcite in pounds (maximum 1000)")
+        elif table=="big_blue_changes":
+            x["cartridge"]=str(values.get("cartridge", "")).strip()[:100]
+        else:
+            x["gallons"]=float(values["gallons"])
+            if not math.isfinite(x["gallons"]) or not 0<=x["gallons"]<=1_000_000_000_000:
+                raise ValueError("Invalid Culligan meter gallons")
+            x["reading_kind"]=str(values["reading_kind"])
+            if x["reading_kind"] not in ("daily", "cumulative"):
+                raise ValueError("Choose daily or cumulative controller reading")
     elif table=="ph_tests":
         x["sampled"]=timestamp(values["sampled"])
         x["location"]=str(values["location"]).lower()
@@ -112,6 +129,13 @@ async def ws_get(hass,connection,msg):
             ("manual",m.archive.list_records,("manual_runs",start-86400,end,10000)),
             ("tests",m.archive.list_records,("ph_tests",start,end,10000)),
             ("capacity",m.archive.list_records,("capacity_readings",start,end,10000)),
+            ("calcite",m.archive.list_records,("calcite_additions",start,end,10000)),
+            ("filter_changes",m.archive.list_records,("big_blue_changes",start,end,10000)),
+            ("meter_readings",m.archive.list_records,("meter_readings",start,end,10000)),
+            ("last_capacity",m.archive.latest_entry,("capacity_readings",)),
+            ("last_calcite",m.archive.latest_entry,("calcite_additions",)),
+            ("last_filter_change",m.archive.latest_entry,("big_blue_changes",)),
+            ("last_meter",m.archive.latest_entry,("meter_readings",)),
             ("gaps_for_history",m.archive.list_records,("gaps",start,end,10000)),
             ("unpaired",m.archive.unpaired_on_markers,(start,end)),
             ("metrics",m.archive.run_metrics,(periods,)),
@@ -135,7 +159,10 @@ async def ws_get(hass,connection,msg):
             "timezone":hass.config.time_zone,"now":now.timestamp(),"selected":{"start":start,"end":end},
             "analysis":analysis,"period_metrics":vals["metrics"],"coverage":coverage,
             "latest_ph":vals["latest_ph"],"ph_reminder_days":int(m.entry.options.get("ph_reminder_days",30)),
-            "schedules":list(reversed(vals["schedules"])),"capacity":list(reversed(vals["capacity"])),"gaps_for_history":list(reversed(vals["gaps_for_history"])),"unpaired":list(reversed(vals["unpaired"])),
+            "schedules":list(reversed(vals["schedules"])),"capacity":list(reversed(vals["capacity"])),
+            "calcite":list(reversed(vals["calcite"])),"filter_changes":list(reversed(vals["filter_changes"])),"meter_readings":list(reversed(vals["meter_readings"])),
+            "latest_maintenance":{"capacity":vals["last_capacity"],"calcite":vals["last_calcite"],"big_blue":vals["last_filter_change"],"meter":vals["last_meter"]},
+            "gaps_for_history":list(reversed(vals["gaps_for_history"])),"unpaired":list(reversed(vals["unpaired"])),
             "quality_ranges":list(reversed(vals["quality_ranges"])),"manual":list(reversed(vals["manual"])),"tests":list(reversed(vals["tests"])),
             "archive":{"counts":vals["counts"],"health":vals["health"],"coverage_from":first,
                 "import_floor":float(vals["metadata"]["import_floor"]) if "import_floor" in vals["metadata"] else None,

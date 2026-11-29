@@ -17,7 +17,7 @@ def test_schema_2_upgrade_preserves_original_data_and_source_binding():
         assert a.metadata()['pump_entity']=='binary_sensor.pump'
         assert a.count()['pump_runs']==1
         assert a.count()['pump_edges']==2
-        with a.connect() as c:assert c.execute('PRAGMA user_version').fetchone()[0]==3
+        with a.connect() as c:assert c.execute('PRAGMA user_version').fetchone()[0]==4
         assert a.count()['run_labels']==0
         assert a.count()['capacity_readings']==0
 

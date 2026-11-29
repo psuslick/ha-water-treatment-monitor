@@ -1,24 +1,11 @@
-# RC10 validation — focused pH duplicate-submission correction
+# v2.0.0 — Validation and constraints
 
-**Source:** Complete RC9 baseline with a focused pH frontend + WebSocket + database mutation safeguard. All existing telemetry, display, and backup functionality remains. SQLite stays at schema 3 and all existing sample rows remain intact.
+**Automated checks:** `python -m pytest -q tests`; `node --check` on the integration frontend; `node tests/test_frontend.cjs`; `node tests/test_timeline.cjs`; `node tests/test_ph_submission.cjs`; `node tests/test_maintenance_ui.cjs`. GitHub Actions also runs HACS and hassfest validations; their results must be verified by the publishing user.
 
-## Local automated validation
+**Schema safety:** Synthetic schema-3 archive migration preserves pump edges/runs, pH records, capacity readings, metadata and audit history. New tables are additive, must export correctly with CSV and have replay-safe transaction receipts; the local snapshot archive is not pruned. A live SQLite backup and restore remain necessary before deployment.
 
-- `python -m pytest -q tests`: 34 tests passed (includes new persisted-request-receipt, replay, changed-payload conflict, and legacy-data-preservation cases).
-- `node --check` of the custom dashboard JavaScript: passed.
-- `node tests/test_frontend.cjs`: passed.
-- `node tests/test_timeline.cjs`: passed.
-- `node tests/test_ph_submission.cjs`: passed.
-- Chromium real DOM test using a local HA WebSocket mock: two rapid form submissions produce **one** mutation; after saving, the original pH form is replaced by confirmation; **Record another pH sample** is required to unlock new entry.
-- No full HA integration runtime or actual network-disconnection simulation was performed; browser-level source tests and mock requests cannot prove all live behavior.
+**UI behavior:** Admin gets always-visible buttons for Softener %, Culligan meter, Calcite added and Big Blue changed. History and Admin retain matching sortable/filterable tables; non-admin cannot mutate through WebSocket, and frontend has no edit controls. pH and capacity trends display measured samples only. Values outside the selected date range remain retrievable by expanding History.
 
-## Manual post-deployment checks
+**No claim of gallons measurement or operational forecast:** The relay measures pump ON/OFF, not flow. The volume and capacity models require independent calibration. Retrospective inferred regenerations and proactive predictions remain explicitly unavailable. The physical controller is never actuated.
 
-1. GitHub Actions local-tests, hacs, and hassfest jobs pass on the uploaded commit. Prerelease tag matches the validated commit.
-2. Confirm HACS download, Core restart, browser hard refresh, and JavaScript resource correctness.
-3. Confirm Archive Health remains healthy, pump history/counts and snapshot health unchanged, and History/Admin sorting/filtering still function.
-4. At the next **genuine** pH measurement, submit once; verify the confirmation replaces the form and the new record exists once in the archive and audit.
-5. Confirm the prior 24 duplicate extras have **not** been auto-deleted. Use the separate duplicate review report for a deliberate cleanup decision.
-6. Check HA Core logs for new Water Treatment Monitor errors.
-
-**Rollback:** RC9 code may be restored without a SQLite schema rollback. Receipt metadata is additive and ignored by RC9. Preserve independent HA backups nonetheless.
+**Post-install verification:** See QUICK_START.md. No Home Assistant deployment, GitHub publish, source-validation workflow, or production record write is performed by this source-build operation.

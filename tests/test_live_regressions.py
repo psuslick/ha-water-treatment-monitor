@@ -125,7 +125,7 @@ def test_gap_exclusion_and_quality_not_attributed():
     assert analysis.coverage_for_periods({'part':(start,end)},start-100,[],True,exclusions)['part']['status']=='interrupted'
 
 
-def test_migrate_schema_1_to_3():
+def test_migrate_schema_1_to_4():
     import sqlite3
     with TemporaryDirectory() as t:
         path=f'{t}/old.db'
@@ -136,7 +136,7 @@ def test_migrate_schema_1_to_3():
         a=dbmod.Archive(path);a.initialize()
         assert a.metadata()['existing']=='preserved'
         assert a.count()['quality_ranges']==0
-        with a.connect() as c:assert c.execute('PRAGMA user_version').fetchone()[0]==3
+        with a.connect() as c:assert c.execute('PRAGMA user_version').fetchone()[0]==4
 
 
 def test_archive_refuses_source_change():

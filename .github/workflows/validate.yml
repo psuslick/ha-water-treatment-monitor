@@ -25,6 +25,7 @@ jobs:
           node tests/test_frontend.cjs
           node tests/test_timeline.cjs
           node tests/test_ph_submission.cjs
+          node tests/test_maintenance_ui.cjs
   hacs:
     runs-on: ubuntu-latest
     steps:

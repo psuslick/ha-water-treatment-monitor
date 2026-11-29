@@ -17,8 +17,8 @@ from pathlib import Path
 from typing import Any
 import zipfile
 
-SCHEMA = 3
-TABLES_EXPORT = ("pump_runs", "pump_edges", "gaps", "quality_ranges", "schedules", "manual_runs", "ph_tests", "run_labels", "capacity_readings", "audit_log", "metadata")
+SCHEMA = 4
+TABLES_EXPORT = ("pump_runs", "pump_edges", "gaps", "quality_ranges", "schedules", "manual_runs", "ph_tests", "run_labels", "capacity_readings", "calcite_additions", "big_blue_changes", "meter_readings", "audit_log", "metadata")
 
 
 def timestamp(value: str | float | int) -> float:
@@ -125,6 +125,24 @@ class Archive:
                 observed REAL NOT NULL, percent REAL NOT NULL CHECK(percent>=0 AND percent<=100),
                 notes TEXT NOT NULL DEFAULT '', created REAL NOT NULL, updated REAL NOT NULL);
             CREATE INDEX IF NOT EXISTS idx_capacity_observed ON capacity_readings(observed);
+            CREATE TABLE IF NOT EXISTS calcite_additions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                observed REAL NOT NULL,
+                pounds REAL NOT NULL CHECK(pounds>0 AND pounds<=1000),
+                notes TEXT NOT NULL DEFAULT '', created REAL NOT NULL, updated REAL NOT NULL);
+            CREATE INDEX IF NOT EXISTS idx_calcite_additions_observed ON calcite_additions(observed);
+            CREATE TABLE IF NOT EXISTS big_blue_changes (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                observed REAL NOT NULL, cartridge TEXT NOT NULL DEFAULT '',
+                notes TEXT NOT NULL DEFAULT '', created REAL NOT NULL, updated REAL NOT NULL);
+            CREATE INDEX IF NOT EXISTS idx_big_blue_changes_observed ON big_blue_changes(observed);
+            CREATE TABLE IF NOT EXISTS meter_readings (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                observed REAL NOT NULL,
+                gallons REAL NOT NULL CHECK(gallons>=0 AND gallons<=1000000000000),
+                reading_kind TEXT NOT NULL CHECK(reading_kind IN ('daily','cumulative')),
+                notes TEXT NOT NULL DEFAULT '', created REAL NOT NULL, updated REAL NOT NULL);
+            CREATE INDEX IF NOT EXISTS idx_meter_readings_observed ON meter_readings(observed);
             """)
             db.execute(f"PRAGMA user_version={SCHEMA}")
             self._set_default(db, "created_at", str(time.time()))
@@ -282,13 +300,13 @@ class Archive:
 
     def mutate_record(self, table: str, operation: str, values: dict, row_id: int | None,
                       actor: str, request_id: str | None = None) -> dict:
-        """Apply one mutation; a pH create request token is processed exactly once.
+        """Apply an audited mutation; manual CREATE retry tokens are idempotent.
 
-        Receipt and record insert share one SQLite transaction. An identical
-        retry returns the original ID without a second sample or audit entry.
-        A reused token with different content is always an error.
+        Receipt and record insertion share one SQLite transaction. Retrying a
+        request returns the original ID without an extra row/audit entry; a
+        request token reused for different content is rejected.
         """
-        if table not in ("schedules","manual_runs","ph_tests","quality_ranges","capacity_readings"):
+        if table not in ("schedules","manual_runs","ph_tests","quality_ranges","capacity_readings","calcite_additions","big_blue_changes","meter_readings"):
             raise ValueError("Invalid table")
         allowed={
             "schedules": ("equipment","effective","start_time","duration_min","stage_min","cadence","interval_days","anchor_date","weekdays","notes"),
@@ -296,6 +314,9 @@ class Archive:
             "ph_tests": ("sampled","location","ph","notes"),
             "quality_ranges": ("started","ended","effect","reason","notes"),
             "capacity_readings": ("observed","percent","notes"),
+            "calcite_additions": ("observed","pounds","notes"),
+            "big_blue_changes": ("observed","cartridge","notes"),
+            "meter_readings": ("observed","gallons","reading_kind","notes"),
         }[table]
         if operation not in ("create","update","delete"):
             raise ValueError("Invalid operation")
@@ -303,24 +324,25 @@ class Archive:
             receipt_key = None
             fingerprint = None
             if request_id is not None:
-                if table != "ph_tests" or operation != "create":
-                    raise ValueError("Submission token is supported only for new pH samples")
+                if operation != "create":
+                    raise ValueError("Submission tokens are only valid for create requests")
                 if not isinstance(request_id, str) or not 1 <= len(request_id) <= 96 or not all(
                     ch.isalnum() or ch in "-_" for ch in request_id
                 ):
-                    raise ValueError("Invalid pH submission token")
-                receipt_key = f"ph_submit:{actor}:{request_id}"
-                # This canonical payload is stable across retries and excludes
-                # generated created/updated timestamps.
-                canonical = {key: values.get(key, "" if key == "notes" else None)
-                             for key in ("sampled", "location", "ph", "notes")}
+                    raise ValueError("Invalid submission token")
+                # Keep RC10 pH receipts usable across updates. Each new record
+                # type gets a separate namespace to avoid cross-type collisions.
+                receipt_key = (f"ph_submit:{actor}:{request_id}" if table == "ph_tests"
+                               else f"record_submit:{table}:{actor}:{request_id}")
+                canonical = {key: values.get(key, "" if key in ("notes", "cartridge", "weekdays") else None)
+                             for key in allowed}
                 fingerprint = hashlib.sha256(json.dumps(canonical, sort_keys=True,
                     separators=(",", ":"), allow_nan=False).encode()).hexdigest()
                 receipt = db.execute("SELECT value FROM metadata WHERE key=?", (receipt_key,)).fetchone()
                 if receipt:
                     prior = json.loads(receipt["value"])
                     if prior["fingerprint"] != fingerprint:
-                        raise ValueError("This pH submission was already saved with different values. Start a new entry.")
+                        raise ValueError("This submission was already saved with different values. Start a new entry.")
                     return {"ok": True, "id": prior["id"], "replayed": True}
             before=None
             if operation != "create":
@@ -421,9 +443,9 @@ class Archive:
             FROM pump_runs r LEFT JOIN run_labels l ON l.started=r.started AND l.stopped=r.stopped"""
 
     def list_records(self, table: str, start: float | None = None, end: float | None = None, limit: int = 2000) -> list[dict]:
-        if table not in ("pump_runs","schedules","manual_runs","ph_tests","quality_ranges","gaps","audit_log","capacity_readings","run_labels"):
+        if table not in ("pump_runs","schedules","manual_runs","ph_tests","quality_ranges","gaps","audit_log","capacity_readings","run_labels","calcite_additions","big_blue_changes","meter_readings"):
             raise ValueError("Invalid table")
-        time_col={"pump_runs":"stopped","schedules":"effective","manual_runs":"started","ph_tests":"sampled","quality_ranges":"started","gaps":"ts","audit_log":"changed","capacity_readings":"observed","run_labels":"stopped"}[table]
+        time_col={"pump_runs":"stopped","schedules":"effective","manual_runs":"started","ph_tests":"sampled","quality_ranges":"started","gaps":"ts","audit_log":"changed","capacity_readings":"observed","run_labels":"stopped","calcite_additions":"observed","big_blue_changes":"observed","meter_readings":"observed"}[table]
         where=[];params=[]
         if start is not None:
             where.append(f"{time_col} >= ?");params.append(start)
@@ -442,7 +464,7 @@ class Archive:
     def count(self) -> dict:
         with self.connect() as db:
             return {name: db.execute(f"SELECT COUNT(*) FROM {name}").fetchone()[0]
-                    for name in ("pump_runs","pump_edges","quality_ranges","schedules","manual_runs","ph_tests","gaps","run_labels","capacity_readings")}
+                    for name in ("pump_runs","pump_edges","quality_ranges","schedules","manual_runs","ph_tests","gaps","run_labels","capacity_readings","calcite_additions","big_blue_changes","meter_readings")}
 
     def run_metrics(self, periods: dict[str, tuple[float,float]]) -> dict:
         out={}
@@ -504,6 +526,12 @@ class Archive:
               sampled,NULL,NULL,'User entered',CAST(ph AS TEXT),notes,updated FROM ph_tests
           UNION ALL SELECT 'capacity_readings',CAST(id AS TEXT),'Softener Capacity','Recorded','softener',
               observed,NULL,NULL,'User entered',CAST(percent AS TEXT),notes,updated FROM capacity_readings
+          UNION ALL SELECT 'calcite_additions',CAST(id AS TEXT),'Calcite Addition','Recorded','neutralizer',
+              observed,NULL,NULL,'User entered',printf('%g lb',pounds),notes,updated FROM calcite_additions
+          UNION ALL SELECT 'big_blue_changes',CAST(id AS TEXT),'Big Blue Filter Change','Recorded','Big Blue',
+              observed,NULL,NULL,'User entered',NULLIF(cartridge,''),notes,updated FROM big_blue_changes
+          UNION ALL SELECT 'meter_readings',CAST(id AS TEXT),'Water Meter Reading','Recorded','Culligan',
+              observed,NULL,NULL,'Meter display',printf('%g gal (%s)',gallons,reading_kind),notes,updated FROM meter_readings
           UNION ALL SELECT 'unpaired_edges',CAST(e.ts AS TEXT),'Unpaired Pump ON','Incomplete','Well Pump',
               e.ts,NULL,NULL,'Partial observation',NULL,'No verified matching completed run',NULL
               FROM pump_edges e WHERE e.state='on' AND NOT EXISTS
@@ -541,6 +569,13 @@ class Archive:
                 WHERE e.state='on' AND e.ts>=? AND e.ts<? AND NOT EXISTS
                 (SELECT 1 FROM pump_runs pr WHERE pr.started=e.ts)
                 ORDER BY e.ts DESC LIMIT 6000""",(start,end))]
+
+    def latest_entry(self, table: str) -> dict | None:
+        if table not in ("capacity_readings", "calcite_additions", "big_blue_changes", "meter_readings"):
+            raise ValueError("Invalid latest-record table")
+        with self.connect() as db:
+            row=db.execute(f"SELECT * FROM {table} ORDER BY observed DESC,id DESC LIMIT 1").fetchone()
+            return dict(row) if row else None
 
     def latest_ph(self) -> dict | None:
         with self.connect() as db:
