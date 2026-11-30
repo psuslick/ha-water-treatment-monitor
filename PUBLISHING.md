@@ -11,7 +11,7 @@ This ZIP contains the repository *contents*. It is not directly installable by H
 3. On the repository page choose **Add file → Upload files** and drag the *contents* of the extracted folder (the root files and folders, not the ZIP or containing directory) into the browser. Ensure these paths exist in the repository: `hacs.json`, `custom_components/water_treatment_monitor/manifest.json`, `.github/workflows/validate.yml` and `README.md`. Commit using GitHub's webpage.
 4. Verify `custom_components/water_treatment_monitor/manifest.json` has links to **https://github.com/psuslick/ha-water-treatment-monitor**, the issues page, and code owner `@psuslick`. These fields are already filled in this ZIP; **no manual metadata edits or scripts** are needed.
 5. Open **Actions → Validate integration**. Confirm the tests, HACS validation and hassfest have completed successfully. Fix any reported errors before releasing. A workflow appearing in the repo is not proof it has passed.
-6. Use **Releases → Draft a new release** in GitHub's website. Create tag `v2.0.1` from the validated commit, title it `Water Treatment Monitor v2.0.1`, do not mark **pre-release**, and publish. The manifest version is `2.0.1`; the `v` prefix on a GitHub release tag is intentional.
+6. Use **Releases → Draft a new release** in GitHub's website. Create tag `v2.0.2` from the validated commit, title it `Water Treatment Monitor v2.0.2`, do not mark **pre-release**, and publish. The manifest version is `2.0.2`; the `v` prefix on a GitHub release tag is intentional.
 7. Open [QUICK_START.md](QUICK_START.md) to install from **https://github.com/psuslick/ha-water-treatment-monitor** through HACS.
 
 All validation runs **on GitHub Actions**, not on your computer. The `tests/` directory and `.github/workflows/validate.yml` are developer checks and are never installed into Home Assistant by HACS.
@@ -28,12 +28,12 @@ All validation runs **on GitHub Actions**, not on your computer. The `tests/` di
 
 ## Scope and remaining manual UI setup
 
-HACS manages only the integration code under `/config/custom_components/water_treatment_monitor/`. It does not publish the source repo, create a dashboard, register its card resource, test a user's sensor, back up the SQLite archive, or perform an existing-record migration. Those tasks use **Home Assistant's normal UI** and are documented in [QUICK_START.md](QUICK_START.md). Historical pump records live separately at `/config/water_treatment_monitor.sqlite3`. Replacing code does not itself erase the file, but future code could migrate it.
+HACS manages only the integration code under `/config/custom_components/water_treatment_monitor/`. It does not publish the source repo, create a dashboard, test a user's sensor, back up the SQLite archive, or perform an existing-record migration. **Beginning with v2.0.2, the integration itself automatically registers/versions its own Lovelace card resource in storage mode at startup.** Those tasks use **Home Assistant's normal UI** and are documented in [QUICK_START.md](QUICK_START.md). Historical pump records live separately at `/config/water_treatment_monitor.sqlite3`. Replacing code does not itself erase the file, but future code could migrate it.
 
 An external review of HACS/hassfest or a successful GitHub release is not evidence that this integration has been runtime-tested inside HA. This release is still a **source-built release awaiting live deployment verification**.
 
-## v2.0.1 upgrade-specific note
+## v2.0.2 upgrade-specific note
 
-This patch corrects frontend administrator detection in source code and adds an authenticated server permission value. **Do not manually edit HA dashboard resources to apply this fix**, do not re-create the existing dashboard, and do not uninstall/re-add the integration. HACS updates the existing integration/frontend files. After a full Home Assistant Core restart and browser refresh, verify that the small version label in the Water Treatment card reads `v2.0.1`. A non-admin HA account intentionally has no Admin tab.
+This patch corrects source-managed frontend delivery, **including the existing malformed Lovelace resource URL and cache-busting version**. Publishing the ZIP does not itself make any live changes. After HACS installation and a Core restart, the integration intentionally updates its own registered resource in Lovelace storage to a new versioned URL; no manual resource edit is needed. It does not re-create the dashboard, remove other resources, or alter the archive. Reload the browser document and verify the card version label reads `v2.0.2`. A non-admin HA account intentionally has no Admin tab.
 
 No SQLite schema change; the current schema-4 data and local snapshots are preserved. Retain normal off-device backups regardless.

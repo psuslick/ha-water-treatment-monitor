@@ -23,6 +23,7 @@ from .const import DOMAIN, DB_FILENAME, SIGNAL_UPDATE
 from .db import Archive
 from .analysis import recorder_edge_rows
 from . import websocket
+from .frontend_resource import async_ensure_frontend_resource
 
 _LOGGER=logging.getLogger(__name__)
 PLATFORMS=["sensor"]
@@ -204,6 +205,9 @@ async def async_setup(hass:HomeAssistant,config:dict)->bool:
         StaticPathConfig("/water_treatment_monitor/water-treatment-card.js",str(frontend),False)
     ])
     websocket.register(hass)
+    # HACS updates integration files, but not our manually registered Lovelace
+    # script. Keep this one storage-mode resource versioned and current.
+    hass.data[DOMAIN]["frontend_resource_status"] = await async_ensure_frontend_resource(hass)
     return True
 
 

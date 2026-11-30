@@ -1,6 +1,6 @@
-/* Water Treatment Monitor 2.0.1 — independent local dashboard component.
+/* Water Treatment Monitor 2.0.2 — independent local dashboard component.
    No CDN; data via authenticated HA WebSocket; never controls any equipment. */
-const WTM_FRONTEND_VERSION='2.0.1';
+const WTM_FRONTEND_VERSION='2.0.2';
 const WTM_NS='http://www.w3.org/2000/svg';
 // A token belongs to a single prepared pH entry, not to each network attempt.
 // WebCrypto is available on most HA origins; use a random fallback for older browsers.

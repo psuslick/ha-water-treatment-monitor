@@ -1,29 +1,29 @@
-# Water Treatment Monitor v2.0.1 — GUI-only upgrade
+# Water Treatment Monitor v2.0.2 — GUI-only upgrade
 
-This is a source-only patch to the published v2.0.0 release. **The source ZIP does not change GitHub or Home Assistant itself.** Never remove/recreate the existing integration to install it.
+This is an integration and frontend-resource repair patch to v2.0.1. **The source ZIP does not change GitHub or Home Assistant itself.** Never remove/recreate the existing integration to install it.
 
 ## Before updating: non-negotiable data protection
 
-1. In Home Assistant, create an **off-device backup** and confirm it includes `/config/water_treatment_monitor.sqlite3` and any relevant app data. The SQLite archive is in `/config`, separate from HACS integration code. Use an HA backup and retain it off-device before upgrading. This patch retains the current schema-4 archive; no migration or rollback procedure is required when upgrading from v2.0.0.
-2. Do not delete existing pH records, the integration config entry, old database or local snapshots. Version 2.0.0 already migrated the archive **additively from schema 3 to 4**. This 2.0.1 patch makes **no schema changes**.
-3. **Do not change HA dashboard resources or dashboard YAML as part of this update.** The Admin visibility fix is in the integration's frontend and authenticated WebSocket handler. HACS updates its code; the existing dashboard is retained. A historical malformed resource may remain in HA's storage, but this source release does not silently rewrite HA-managed configuration.
+1. In Home Assistant, create an **off-device backup** and confirm it includes `/config/water_treatment_monitor.sqlite3` and any relevant app data. The SQLite archive is in `/config`, separate from HACS integration code. Use an HA backup and retain it off-device before upgrading. This patch retains the current schema-4 archive; no database migration is required when upgrading from v2.0.1.
+2. Do not delete existing pH records, the integration config entry, old database or local snapshots. Version 2.0.0 already migrated the archive **additively from schema 3 to 4**. This 2.0.2 patch makes **no schema changes**.
+3. **On startup the integration will update its own existing Lovelace resource in Home Assistant storage**, replacing the verified leading-tab URL with `/water_treatment_monitor/water-treatment-card.js?v=2.0.2`. This is a narrowly scoped persistent resource change made by the installed integration, not a change to any other resource or your dashboard layout. In YAML resource mode no automatic repair is attempted. No manual resource edits are required for the observed storage-mode setup.
 
 ## Publish in GitHub, install in HACS (no scripts)
 
 1. Extract this entire source ZIP locally. Open your existing public GitHub repository **psuslick/ha-water-treatment-monitor**, use its web upload controls to replace the repo files with the extracted contents (not the ZIP itself or a containing folder). Preserve the `.github/workflows/validate.yml` and `custom_components/water_treatment_monitor/` paths.
 2. Commit. Inspect **Actions → Validate integration**; confirm `local-tests`, `hacs`, and `hassfest` succeed before releasing.
-3. Create a **new release** and new tag `v2.0.1` from that commit. Version in `manifest.json` is `2.0.1`. Do **not** overwrite the historical RC10 tag. Mark as ordinary release rather than a prerelease if the validation passed.
+3. Create a **new release** and new tag `v2.0.2` from that commit. Version in `manifest.json` is `2.0.2`. Do **not** overwrite the historical RC10 tag. Mark as ordinary release rather than a prerelease if the validation passed.
 4. Download/update through **HACS/Marketplace**, then fully **restart Home Assistant Core**. Do not restart the well pump or treatment controllers.
 5. Refresh the Water Treatment dashboard browser cache. Confirm archive health reports `healthy` and saved pump/pH history survives.
 
 ## Verify Admin visibility is fixed
 
 1. After HACS installation, **fully restart Home Assistant Core**, then reopen the existing Water Treatment dashboard. Use a browser reload if it was already open.
-2. Verify the card title displays **Water Treatment v2.0.1**. That identifies the *frontend* build, not just the installed HACS backend revision.
+2. Verify the card title displays **Water Treatment v2.0.2**. That identifies the *frontend* build, not just the installed HACS backend revision.
 3. With a Home Assistant administrator account, the card's internal tabs should be **Overview · Analysis · History · Admin**. The backend sends an authenticated `can_admin` flag; if the role becomes available late, the card refreshes rather than remaining stuck in non-admin mode.
 4. Choose **Admin → Softener %**. Enter an *actual* observed capacity reading only if you have one. Saving a test/fabricated value is not necessary for UI verification.
 5. A non-admin account should see **Overview · Analysis · History** and should not be offered edit controls. Server-side `require_admin` continues to protect mutations.
-6. If the browser does **not** show `v2.0.1`, the new frontend is not confirmed loaded; do not change the archive or manually re-register the Lovelace resource as an attempted data fix.
+6. If the browser does **not** show `v2.0.2`, check the Home Assistant log for the Water Treatment resource synchronization error and verify the resource URL using a read-only HA inspection. Reload the browser document once to pick up the changed resource list; do not edit or recreate the archive or dashboard.
 
 ## Verify the existing inputs
 
@@ -43,4 +43,4 @@ This is a source-only patch to the published v2.0.0 release. **The source ZIP do
 - Verification of Culligan delayed-demand regeneration settings; no physical equipment programming is performed by this integration.
 - Longer-term pump-health baselines, optional pressure/flow/PumpSaver telemetry, and large-archive CSV streaming above the existing 16 MiB transport limit.
 
-**Rollback:** Restore your pre-upgrade schema-3 database from the retained off-device backup *together with* RC10 code. Simply downgrading the code after schema 4 is applied is not supported. This release has been validated locally, but only a post-HACS restart and data review can verify live behavior.
+**Rollback:** v2.0.2 does not migrate the database. If reverting its code to v2.0.1, also revert the Lovelace resource URL/version to one matching the deployed code, using the backed-up HA configuration or an explicitly authorized resource change. v2.0.0 previously migrated SQLite schema 3 to 4; RC10 downgrade requires a pre-v2.0.0 database backup. Live behavior can be verified only after installation.

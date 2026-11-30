@@ -1,6 +1,6 @@
 # Water Treatment Monitor
 
-**v2.0.1 — fixes Admin tab visibility using the authenticated Home Assistant user. Preserves v2.0.0 softener and meter inputs, calcite/Big Blue maintenance history, and all RC10 data protections. Locally tested; live UI not yet verified.**
+**v2.0.2 — automatically repairs/version-busts the Water Treatment Lovelace resource so the browser loads the current History/Admin frontend. Preserves v2.0.0 softener and meter inputs, calcite/Big Blue maintenance history, and all RC10 data protections. Locally tested; live UI not yet verified.**
 
 A local Home Assistant integration for tracking individual well-pump cycles, recording versions of softener and neutralizer regeneration schedules, comparing *expected* backwash windows with observed pump behavior, and logging pH samples.
 
@@ -25,7 +25,7 @@ HACS only accepts a properly structured **public GitHub repository** for a custo
 2. Restart Home Assistant. Open **Settings → Devices & services → Add integration → Water Treatment Monitor**.
 3. Select the pump **binary sensor**. If some of the sensor's historical states were commissioning tests, enter the **commissioning/testing boundary timestamp**, e.g. `2026-01-01T12:00:00-05:00`. Leave it blank **only when all recoverable history can be treated as valid**. Timestamp must include the timezone offset. This timestamp is retained as a Testing classification boundary. Existing configured values are not changed by this update.
 4. Confirm the integration starts and the initial Recorder backfill status finishes before trusting baseline statistics.
-5. Once, under **Settings → Dashboards → Resources**, register the JavaScript module `/water_treatment_monitor/water-treatment-card.js`. There is no separate frontend file to install, and future code updates use the same URL. If a stale card appears after an update, refresh the browser cache.
+5. **The integration manages its own Lovelace module resource in storage mode.** On startup it updates a previously registered `/water_treatment_monitor/water-treatment-card.js` resource (even with the observed leading whitespace) to `/water_treatment_monitor/water-treatment-card.js?v=2.0.2` via the Home Assistant resource collection API. This is a persistent configuration change limited to this integration's own resource; unrelated resources remain untouched. YAML resource mode still requires manual administration. A previously open browser may need a document reload to fetch the new resource list.
 6. Once, create a **Water Treatment** dashboard in UI storage mode and paste [`water_treatment_dashboard.yaml`](water_treatment_dashboard.yaml) into its raw configuration editor. HACS **does not automatically create or update the Lovelace dashboard**.
 7. Save actual controller schedules in the card (or mark `demand` / `unknown` if future dates cannot be predicted). Record manual cycles only where you have independent evidence. Enter pH results from measured samples.
 8. Complete [`VALIDATION.md`](VALIDATION.md) before declaring the integration operational.
@@ -34,7 +34,7 @@ HACS only accepts a properly structured **public GitHub repository** for a custo
 
 ## HACS versus manual installation
 
-HACS installs and updates only the files under `/config/custom_components/water_treatment_monitor/`. Because the frontend code is bundled there, it updates with Python code. The dashboard YAML is a **one-time manual import** and still needs intentional manual layout updates. The SQLite archive and snapshots live elsewhere in `/config`, so normal HACS code updates do not replace them. **Version 2.0.0 migrated SQLite schema 3 to 4; version 2.0.1 preserves schema 4 unchanged**, so take and retain a verified off-device backup before updating. HACS itself is not a data backup system.
+HACS installs and updates only the files under `/config/custom_components/water_treatment_monitor/`. Because the frontend code is bundled there, it updates with Python code. The dashboard YAML is a **one-time manual import** and still needs intentional manual layout updates. The SQLite archive and snapshots live elsewhere in `/config`, so normal HACS code updates do not replace them. **Version 2.0.0 migrated SQLite schema 3 to 4; version 2.0.2 preserves schema 4 unchanged**, so take and retain a verified off-device backup before updating. HACS itself is not a data backup system.
 
 On a manual installation, copy **only** `custom_components/water_treatment_monitor/` to the matching directory in your HA `/config/`, restart and complete steps 2 onward. Do not copy repository tests, workflows or the README into HA.
 
@@ -69,7 +69,7 @@ The Water Treatment card has its own independent timestamped pH entry form. A pr
 
 Errors in the dashboard pH form display next to the pH form; successful saves show explicit confirmation even when the historical sample is outside the selected chart range. The form leaves new pH readings **blank** until an actual measured value is entered; it never assumes a normal value.
 
-**Compatibility note:** The RC6 unload hook called `ConfigEntry.async_unload()` recursively and could leave the integration in `failed_unload` after saving pH options. RC7 removes the recursive call; Home Assistant runs `entry.async_on_unload` cleanup automatically after a successful platform unload. Because RC6 may already be wedged, **perform a full Home Assistant Core restart after installing v2.0.1**. The existing options, pump binding, and SQLite archive are not recreated or deleted. Review `QUICK_START.md` for live checks.
+**Compatibility note:** The RC6 unload hook called `ConfigEntry.async_unload()` recursively and could leave the integration in `failed_unload` after saving pH options. RC7 removes the recursive call; Home Assistant runs `entry.async_on_unload` cleanup automatically after a successful platform unload. Because RC6 may already be wedged, **perform a full Home Assistant Core restart after installing v2.0.2**. The existing options, pump binding, and SQLite archive are not recreated or deleted. Review `QUICK_START.md` for live checks.
 
 ## v2.0.0 scope and remaining work
 
@@ -85,8 +85,14 @@ Errors in the dashboard pH form display next to the pH form; successful saves sh
 
 Manual pH submission is one-shot, and the new maintenance/capacity forms also reset after a successful save. All create requests use stable retry tokens: the form is replaced by confirmation and another sample requires an explicit new action. The server stores a transactionally consistent request receipt to make retries safe. Deliberately distinct measurements may share the same pH value. Existing duplicate records are not silently consolidated or removed.
 
+## v2.0.2 — Source-managed frontend refresh
+
+Your November 30 screenshot showed RC7 navigation while Home Assistant reported v2.0.1 installed. On startup, this integration now locates its previously registered storage-mode Lovelace resource and updates the URL to `/water_treatment_monitor/water-treatment-card.js?v=2.0.2`. It also normalizes the observed leading-tab URL typo. The update preserves the resource ID, other resources, and dashboard structure, and uses the supported Lovelace resource storage API. If multiple matching resources exist, it refuses to choose; YAML-mode resources are not changed. This intentionally updates the WTM resource configuration after you install and start this release. To verify, check resource readback and the `v2.0.2` frontend version label. An already-open browser may need to reload its document.
+
+### Historical v2.0.1 notes (superseded for frontend resource handling)
+
 ## v2.0.1 — Admin tab is resolved from the authenticated user
 
 The Water Treatment card previously decided visibility using `hass.user.is_admin` but re-rendered mainly when the pump state changed. If the HA user was populated later, Admin and **Record softener %** could remain invisible even for an administrator. The WebSocket `get` response now includes `can_admin` derived from `connection.user.is_admin`; the card uses that server-provided value and reacts to user-context changes. The backend still independently enforces `require_admin` on all write endpoints.
 
-The card displays its frontend version (`v2.0.1`) next to its title for troubleshooting. To deploy, publish the complete repository and update with HACS; no manual Home Assistant dashboard or resource edit is part of this source fix. This does not repair or overwrite legacy malformed user-managed Lovelace resource entries. No schema migration, archive changes, device actions or data creation are required.
+The card displays its frontend version (`v2.0.1`) next to its title for troubleshooting. In v2.0.1, frontend resource handling was unchanged. **This limitation is addressed in v2.0.2** by source-managed, targeted resource URL registration. Manual Home Assistant resource edits are not part of the upgrade procedure. No schema migration, archive changes, device actions or data creation are required.

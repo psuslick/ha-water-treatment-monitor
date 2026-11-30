@@ -1,3 +1,11 @@
+# v2.0.2 frontend delivery status
+
+The November 30 screenshot proved that an RC6/RC7 frontend continued to render while the v2.0.1 backend was installed. v2.0.2 introduces source-managed, versioned Lovelace resource registration in storage mode. The old leading-tab URL is repaired on startup; this requires live verification after deployment.
+
+All previous feature statuses below remain unchanged. No pump or water-treatment functionality was added in this patch.
+
+---
+
 # Feature status after v2.0.1 source build
 
 | Agreed feature | Implementation / evidence | Status |
@@ -22,4 +30,4 @@
 | Big Blue replacement reminder / calcite refill prediction | User requested logging, not interval/threshold model | **Not implemented** |
 | Large CSV export beyond WebSocket 16 MiB | On-demand export has size limit | **Not implemented** |
 
-**Release state:** Proposed source-built v2.0.1, not deployed or verified on Home Assistant. No physical controller changes.
+**Prior v2.0.1 state (archived):** This section describes the original v2.0.1 candidate. v2.0.2 is the newer proposed frontend-resource fix and remains unverified live until deployed. No physical controller changes.

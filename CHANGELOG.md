@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.0.2 — source-managed Lovelace resource versioning and legacy frontend repair
+
+- **Root cause confirmed from the November 30 dashboard screenshot:** the browser was rendering the exact RC6/RC7 navigation, not the v2.0.1 frontend, despite an installed v2.0.1 backend. The permission fix in v2.0.1 could not apply to old JavaScript.
+- Correct the existing Water Treatment Lovelace resource via the integration's source-managed startup registration: normalize its observed leading tab character and update its URL from the unversioned `/water_treatment_monitor/water-treatment-card.js` to `/water_treatment_monitor/water-treatment-card.js?v=2.0.2`.
+- Preserve the existing resource ID and all unrelated Lovelace resources. If the WTM resource is missing, register one module. If multiple or ambiguous WTM resources exist, refuse to write and log an error instead of risking duplicate scripts.
+- Use Lovelace's supported storage collection API after explicitly loading stored resources; **never** edit `.storage` files. In YAML resource mode, do not attempt an automatic change.
+- Add `frontend` and `lovelace` to integration dependencies so the Lovelace resource store is available at integration setup.
+- The resource repair is a **persistent Home Assistant configuration change performed by the integration at startup after this release is installed**; it is intentionally limited to the integration's own resource, is documented here, and is not a direct assistant HA-MCP write.
+- Keep the SQLite archive unchanged (schema 4): no changes to pump observations, pH, schedules, snapshots or data classification.
+- Add regression tests for whitespace normalization, resource version bump, collection lazy-load safety, ambiguity, YAML mode, idempotent startup, and version consistency.
+
+**Validation boundary:** After installation and a Core restart, inspect the resource URL and confirm the card visibly says `v2.0.2` with the new History and Admin tabs. An already-open client may still need to reload its browser document so it fetches the changed resource list. Do not interpret a correct HACS revision alone as proof the frontend changed.
+
 ## 2.0.1 — authenticated Admin tab and softener input visibility
 
 - Fix Admin navigation being omitted when Home Assistant's `hass.user` context is populated *after* the custom card first renders. The original frontend only re-rendered on a well-pump state change, so administrator controls could remain hidden indefinitely.

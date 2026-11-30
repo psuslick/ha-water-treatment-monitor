@@ -1,4 +1,4 @@
-// 2.0.1 regression: the authenticated WebSocket response controls Admin UI;
+// 2.0.2 regression: the authenticated WebSocket response controls Admin UI;
 // HA user context changes re-fetch data even when the pump does not change.
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
@@ -48,5 +48,5 @@ staleCard.call=()=>new Promise(resolve=>{finishOld=resolve;});
  await stale;
  assert.equal(staleCard.data,null,'stale async results must not restore admin capability');
  })().catch(error=>{console.error(error);process.exitCode=1});
-assert.match(source,/WTM_FRONTEND_VERSION='2\.0\.1'/);
-console.log('2.0.1 frontend authorization and late user-update tests passed');
+assert.match(source,/WTM_FRONTEND_VERSION='2\.0\.2'/);
+console.log('2.0.2 frontend authorization and late user-update tests passed');
