@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.0.1 — authenticated Admin tab and softener input visibility
+
+- Fix Admin navigation being omitted when Home Assistant's `hass.user` context is populated *after* the custom card first renders. The original frontend only re-rendered on a well-pump state change, so administrator controls could remain hidden indefinitely.
+- Read the `can_admin` capability from the authenticated `water_treatment_monitor/get` WebSocket response. It uses the same server-side Home Assistant user identity and role used by the integration's `@require_admin` write endpoints. This is not a browser-controlled privilege flag; the backend remains responsible for security.
+- Re-evaluate the tab whenever the current Home Assistant user changes. On a session switch, invalidate old cached data/permissions and refresh from the authenticated connection; do not retain another user's Admin access.
+- Display the **actual loaded frontend build number** beside Water Treatment so stale cached JavaScript can be distinguished from an unrecognized administrator role.
+- Keep Overview's **Record softener %** shortcut and Admin's **Softener %**, Calcite, Big Blue, pH, and meter forms accessible to authenticated administrators. Keep History and non-admin viewing read-only.
+- Add runtime-shaped WebSocket capability tests, frontend permission/render tests, and wire the new tests into GitHub Actions.
+- This is a **source-only compatibility fix**: SQLite schema remains **4**, no changes to saved records, snapshots, schedules or devices, and **no silent Lovelace resource rewrites**. Existing registered dashboard resources stay untouched.
+- The malformed leading whitespace previously observed in a persisted Lovelace resource is not created by this source, and a currently visible card does not establish it as the cause of a missing Admin tab. This release repairs the identifiable source-side permission/render weakness instead of treating manual HA configuration editing as the solution.
+
+**Validation boundary:** Unit/mock WebSocket checks and JavaScript checks do not prove that a particular browser is displaying this build. Verify the `v2.0.1` label and Admin tab under a known HA administrator account after HACS update, restart and browser reload.
+
 ## 2.0.0 — accessible readings and durable water-treatment maintenance history
 
 - The previous RC10 **softener capacity input was present but effectively hidden**: navigation no longer linked to the legacy Entries view, and Admin nested entry forms in a collapsed section. Place clearly labeled quick-entry controls at the top of **Admin** and add read-only latest readings on **Overview**. Non-admin users continue to have no create/edit actions.

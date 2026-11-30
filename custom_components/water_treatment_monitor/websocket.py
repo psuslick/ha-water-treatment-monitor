@@ -155,6 +155,10 @@ async def ws_get(hass,connection,msg):
                                                    start,end,hass.config.time_zone,vals["gaps"],vals["quality_ranges"],first)
         coverage=coverage_for_periods(periods,first,vals["gaps"],state in ("on","off"),vals["quality_ranges"])
         connection.send_result(msg["id"],{
+            # This capability is derived from the authenticated WebSocket
+            # connection, not from browser-provided hass.user data. The
+            # require_admin decorators on write handlers remain authoritative.
+            "can_admin":bool(connection.user and connection.user.is_admin),
             "source_entity":m.pump_entity,"pump_state":state,"pump_last_changed":current.last_changed.timestamp() if current else None,
             "timezone":hass.config.time_zone,"now":now.timestamp(),"selected":{"start":start,"end":end},
             "analysis":analysis,"period_metrics":vals["metrics"],"coverage":coverage,

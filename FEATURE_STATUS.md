@@ -1,11 +1,11 @@
-# Feature status after v2.0.0 source build
+# Feature status after v2.0.1 source build
 
 | Agreed feature | Implementation / evidence | Status |
 |---|---|---|
-| Pump ON/OFF observations and completed runs | Source sensor + SQLite archive, metrics | Implemented; verify live after upgrade |
+| Pump ON/OFF observations and completed runs | Source sensor + SQLite archive, metrics | Implemented; verify live after HACS update |
 | Distinguish Testing, Incomplete, normal | Classification and unpaired ON with no invented duration | Implemented |
 | Historical backfill and indefinite data retention | Recorder imports, permanent archive, SQLite snapshots, no auto-prune | Implemented; source availability limits recoverable history |
-| History and Admin tables, sort/filter, row edit | Admin-only audited changes and read-only History | Implemented |
+| History and Admin tables, sort/filter, row edit | Admin-only audited changes and read-only History; v2.0.1 resolves Admin navigation from authenticated WebSocket user | Source fix tested; verify visibility live |
 | pH measurement, trend and testing reminder | pH form, audit, trend accessible in Analysis | Implemented |
 | Softener remaining capacity entry and trend | Dated manual readings, quick form, Overview summary, Analysis scatter | Implemented; no automatic reading |
 | Calcite neutralizer additions | Timestamp, pounds, notes; historical table/edit/audit | New in v2.0.0 |
@@ -22,4 +22,4 @@
 | Big Blue replacement reminder / calcite refill prediction | User requested logging, not interval/threshold model | **Not implemented** |
 | Large CSV export beyond WebSocket 16 MiB | On-demand export has size limit | **Not implemented** |
 
-**Release state:** Proposed source-built v2.0.0, not deployed or verified on Home Assistant. No physical controller changes.
+**Release state:** Proposed source-built v2.0.1, not deployed or verified on Home Assistant. No physical controller changes.

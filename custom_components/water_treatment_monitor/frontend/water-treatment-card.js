@@ -1,5 +1,6 @@
-/* Water Treatment Monitor 2.0.0 — independent local dashboard component.
+/* Water Treatment Monitor 2.0.1 — independent local dashboard component.
    No CDN; data via authenticated HA WebSocket; never controls any equipment. */
+const WTM_FRONTEND_VERSION='2.0.1';
 const WTM_NS='http://www.w3.org/2000/svg';
 // A token belongs to a single prepared pH entry, not to each network attempt.
 // WebCrypto is available on most HA origins; use a random fallback for older browsers.
@@ -25,8 +26,33 @@ const svgRect=(x,y,w,h,color,alpha=1,tip='')=>`<rect x="${x.toFixed(2)}" y="${y}
 
 class WaterTreatmentCard extends HTMLElement {
   setConfig(config){this.config=config||{};}
-  set hass(hass){this._hass=hass; const src=this.data?.source_entity;const state=src?hass.states[src]?.state:null;
-    if(this._lastState!==state){this._lastState=state;if(this.data&&!this._shouldHoldForm())this.render();}}
+  set hass(hass){
+    // HA can populate/change the current user after the first card render. A
+    // pump-only change check left the Admin tab hidden until the pump cycled.
+    // Use the authenticated WebSocket capability for authorization, but react
+    // to changes in HA's user context so the view stays current.
+    const user=hass?.user;
+    const userKey=user ? `${user.id??''}:${user.is_admin===true}` : 'pending';
+    const src=this.data?.source_entity;
+    const state=src?hass?.states?.[src]?.state:null;
+    const changed=this._lastState!==state||this._lastUserKey!==userKey;
+    const userChanged=this._lastUserKey!==undefined&&this._lastUserKey!==userKey;
+    this._hass=hass;
+    this._lastState=state;
+    this._lastUserKey=userKey;
+    if(userChanged&&this.data&&this._connected){
+      // A different login/role must not retain the previous session's admin
+      // capability. The new get result is tied to this WebSocket connection.
+      // Increment an epoch so a slow response from the old user cannot
+      // overwrite this newer session's authenticated role.
+      this._authEpoch=(this._authEpoch||0)+1;
+      this.data=null;
+      this.historyData=null;
+      this.rowEdit=null;
+      this.newRecordTable=null;
+      this.refresh(false);
+    }else if(changed&&this.data&&!this._shouldHoldForm())this.render();
+  }
   connectedCallback(){
     if(this._connected)return;this._connected=true;
     if(!this._initialized){
@@ -66,10 +92,12 @@ class WaterTreatmentCard extends HTMLElement {
     }
   }
   async call(type,extras={}) {if(!this._hass?.callWS)throw new Error('Home Assistant WebSocket not available');return this._hass.callWS({type:`water_treatment_monitor/${type}`,...extras});}
-  async refresh(loading=true){if(this.busy && loading)return;if(loading)this.busy=true;try{
+  async refresh(loading=true){if(this.busy && loading)return;if(loading)this.busy=true;const authEpoch=this._authEpoch||0;try{
     const end=this.range===0?this.customEnd:Math.floor(Date.now()/1000)+2;
     const start=this.range===0?this.customStart:end-this.range*86400;
-    const result=await this.call('get',{start,end});this.data=result;this.error='';
+    const result=await this.call('get',{start,end});
+    if(authEpoch!==(this._authEpoch||0))return; // stale user-session response
+    this.data=result;this.error='';
     if(this.tab==='history'||this.tab==='admin')await this.loadHistory();
   }catch(e){this.error=String(e?.message||e)}finally{this.busy=false;if(!this._shouldHoldForm())this.render();}}
   styles(){return `<style>
@@ -93,12 +121,17 @@ th button{background:none;border:0;padding:0;text-align:left;color:inherit;font-
 @media (max-width:900px){.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.forms,.split{grid-template-columns:1fr}}
 @media (max-width:520px){.metrics,.form-grid{grid-template-columns:1fr}.shell{padding:13px}.title{font-size:20px}}
 </style>`}
-  isAdmin(){return !!this._hass?.user?.is_admin;}
+  isAdmin(){
+    // The backend authenticates connection.user and uses the same role for
+    // @require_admin mutations. Do not depend solely on hass.user being ready.
+    if(typeof this.data?.can_admin==='boolean')return this.data.can_admin;
+    return !!this._hass?.user?.is_admin;
+  }
   nav(){return `<div class="tabs">${[['overview','Overview'],['analysis','Analysis'],['history','History'],...(this.isAdmin()?[['admin','Admin']]:[])].map(([id,name])=>`<button class="tab ${this.tab===id?'active':''}" data-tab="${id}">${name}</button>`).join('')}</div>`}
   metric(name,val,foot){return `<div class="metric"><span class="eyebrow">${esc(name)}</span><strong>${esc(val)}</strong><small>${esc(foot)}</small></div>`}
   rangePicker(){return `<div class="controls"><span class="hint">Analysis range</span><select id="range" style="width:auto">${[[1,'24 hours'],[7,'7 days'],[30,'30 days'],[90,'90 days'],[365,'1 year'],[1825,'5 years'],[3650,'10 years'],[0,'Custom dates']].map(([n,label])=>`<option value="${n}" ${this.range===n?'selected':''}>${label}</option>`).join('')}</select>${this.range===0?`<label>From <input id="range-from" type="datetime-local" value="${localInput(this.customStart)}"></label><label>To <input id="range-to" type="datetime-local" value="${localInput(this.customEnd)}"></label><button data-action="apply-range">Apply</button>`:''}<button data-action="refresh">Refresh</button></div>`}
   status(){const state=this._hass?.states[this.data?.source_entity]?.state||this.data?.pump_state||'unavailable';const a=this.data?.archive||{};return `<span class="pill ${state==='on'?'on':state==='off'?'off':'bad'}">Well pump: ${esc(state.toUpperCase())}</span><span class="pill ${a.health?.ok?'on':'bad'}">Archive: ${a.health?.ok?'healthy':'check error'}</span>`}
-  render(){if(!this.shadowRoot)return;let html=this.styles()+`<ha-card><div class="shell"><div class="top"><div><div class="title">Water Treatment</div><div class="sub">Historic pump evidence, expected treatment windows and editable water-quality records</div></div><div class="controls">${this.data?this.status():''}</div></div>`;
+  render(){if(!this.shadowRoot)return;let html=this.styles()+`<ha-card><div class="shell"><div class="top"><div><div class="title">Water Treatment <span class="small muted" title="Loaded frontend build">v${WTM_FRONTEND_VERSION}</span></div><div class="sub">Historic pump evidence, expected treatment windows and editable water-quality records</div></div><div class="controls">${this.data?this.status():''}</div></div>`;
     if(this.error)html+=`<div class="alert bad" role="alert">${esc(this.error)}. Check integration setup and logs.</div>`;
     if(this.notice)html+=`<div class="alert" role="status" aria-live="polite">${esc(this.notice)}</div>`;
     if(this.data){html+=this.nav()+this.rangePicker();if(this.tab==='overview')html+=this.overview();if(this.tab==='analysis')html+=this.analysis();if(this.tab==='schedules')html+=this.schedules();if(this.tab==='entries')html+=this.entries();if(this.tab==='archive')html+=this.archive();if(this.tab==='history')html+=this.history(false);if(this.tab==='admin')html+=this.isAdmin()?this.admin():'<div class="alert bad">Administrator access required.</div>';}else html+=`<div class="panel">${this.busy?'Reading the archive and Recorder backfill…':'No data received yet. Install/configure the Water Treatment Monitor integration first.'}</div>`;
